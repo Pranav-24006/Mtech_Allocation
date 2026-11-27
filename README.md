@@ -52,6 +52,8 @@ Scores and marks must be numeric when present. Blank marks count as zero for ran
 
 For phase two, upload the pending students with their revised choices and the downloaded phase-one **Final Allocation List**. The allocation file includes faculty IDs so capacity can be recovered without saving phase-one state on the server. Students already in that file cannot be allocated again. Merit rank is recalculated from the students in each uploaded CSV.
 
+Use [example-students.csv](./frontend/public/example-students.csv) to test Phase 1. It contains synthetic student data and demonstrates ranking tie-breaks, all four rounds, and a pending student. The same file is available from the dashboard's “Download synthetic example CSV” link.
+
 The **Reset capacities** control sets every faculty member's database `max_capacity` to 2. It affects future allocation runs only; it does not change any already-generated result CSVs. The reset endpoint currently has no admin authentication, like the rest of the app, so restrict access before exposing this dashboard to untrusted users.
 
 ## Deployment

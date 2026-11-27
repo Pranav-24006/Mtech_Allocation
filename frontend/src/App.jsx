@@ -346,6 +346,13 @@ export default function App() {
                     Each field is a tie-breaker for the fields before it.
                   </p>
                 </div>
+                <a
+                  className="text-sm font-semibold text-brand underline underline-offset-4"
+                  href="/example-students.csv"
+                  download
+                >
+                  Download synthetic example CSV
+                </a>
                 <UploadCard
                   title="Student preferences"
                   description="CSV with student details, marks, and Choice 1–4"

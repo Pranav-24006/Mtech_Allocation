@@ -1,0 +1,11 @@
+Email,Roll Number,Name,GATE Score,GATE Marks,Subject 1,Subject 2,Subject 3,Subject 4,Choice 1,Choice 2,Choice 3,Choice 4
+example01@example.test,EX001,Example Student 1,750,95,10,10,10,10,Abhijit Sharma,Animesh Dutta,Debashis Nandi,Debasis Mitra
+example02@example.test,EX002,Example Student 2,700,95,25,10,10,10,Abhijit Sharma,Animesh Dutta,Debashis Nandi,Debasis Mitra
+example03@example.test,EX003,Example Student 3,900,90,25,10,10,10,Abhijit Sharma,Animesh Dutta,Debashis Nandi,Debasis Mitra
+example04@example.test,EX004,Example Student 4,900,90,10,10,10,10,Abhijit Sharma,Animesh Dutta,Debashis Nandi,Debasis Mitra
+example05@example.test,EX005,Example Student 5,900,85,15,12,10,10,Animesh Dutta,Anirban Sarkar,Ankush Acharyya,Saravanan Chandran
+example06@example.test,EX006,Example Student 6,800,82,20,12,10,10,Animesh Dutta,Anirban Sarkar,Ankush Acharyya,Saravanan Chandran
+example07@example.test,EX007,Example Student 7,750,80,18,12,10,10,Animesh Dutta,Animesh Dutta,Debashis Nandi,Debasis Mitra
+example08@example.test,EX008,Example Student 8,700,78,15,12,10,10,Anirban Sarkar,Abhijit Sharma,Ankush Acharyya,Saravanan Chandran
+example09@example.test,EX009,Example Student 9,600,75,10,12,10,10,Anirban Sarkar,Abhijit Sharma,Ankush Acharyya,Saravanan Chandran
+example10@example.test,EX010,Example Student 10,950,70,25,25,25,25,,,,
