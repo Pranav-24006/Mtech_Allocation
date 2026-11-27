@@ -311,7 +311,18 @@ def _faculty_student_rows(
     for faculty in faculty_status:
         faculty_id = int(faculty["faculty_id"])
         assigned = allocations.loc[faculty_ids == faculty_id]
-        if "Rank" in assigned:
+        if "slot_number" in assigned:
+            assigned = assigned.assign(
+                _numeric_slot=pd.to_numeric(assigned["slot_number"], errors="coerce"),
+                _numeric_rank=pd.to_numeric(assigned["Rank"], errors="coerce")
+                if "Rank" in assigned
+                else 0,
+            ).sort_values(
+                ["_numeric_slot", "_numeric_rank"],
+                kind="mergesort",
+                na_position="last",
+            )
+        elif "Rank" in assigned:
             assigned = assigned.assign(
                 _numeric_rank=pd.to_numeric(assigned["Rank"], errors="coerce")
             ).sort_values("_numeric_rank", kind="mergesort", na_position="last")
@@ -493,6 +504,57 @@ def allocate_phase_two(
         _read_csv(phase_one_contents, phase_one_filename, allow_empty=True),
         faculty,
     )
+    return _allocate_phase_two_frames(
+        pending_students,
+        prior_frame,
+        faculty,
+        selected_subjects,
+    )
+
+
+def allocate_phase_two_with_prior(
+    pending_contents: bytes,
+    pending_filename: str,
+    prior_allocations: list[dict[str, Any]],
+    faculty: list[dict[str, Any]],
+    selected_subjects: list[str] | None = None,
+) -> dict[str, Any]:
+    pending_students = _validate_students(_read_csv(pending_contents, pending_filename))
+    prior_frame = pd.DataFrame(
+        [
+            {
+                "Roll Number": row["student_id"],
+                "faculty_id": row["faculty_id"],
+                "Assigned Faculty": row.get("faculty_name", ""),
+                "Allocation Round": row["allocation_round"],
+                "slot_number": row["slot_number"],
+                "Status": "Allocated",
+            }
+            for row in prior_allocations
+        ],
+        columns=[
+            "Roll Number",
+            "faculty_id",
+            "Assigned Faculty",
+            "Allocation Round",
+            "slot_number",
+            "Status",
+        ],
+    )
+    return _allocate_phase_two_frames(
+        pending_students,
+        prior_frame,
+        faculty,
+        selected_subjects,
+    )
+
+
+def _allocate_phase_two_frames(
+    pending_students: pd.DataFrame,
+    prior_frame: pd.DataFrame,
+    faculty: list[dict[str, Any]],
+    selected_subjects: list[str] | None,
+) -> dict[str, Any]:
     phase_two, pending, status, rounds = _allocate(
         pending_students,
         faculty,

@@ -186,6 +186,32 @@ function FacultyStudentTable({ rows }) {
   );
 }
 
+function AllocationHistoryTable({ rows }) {
+  if (!rows?.length) return <div className="empty-state">This run has no assigned students.</div>;
+  return (
+    <div className="overflow-x-auto">
+      <table className="data-table">
+        <thead>
+          <tr>
+            <th>Faculty name</th>
+            <th>Student 1 ID</th>
+            <th>Student 2 ID</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.faculty_id}>
+              <td className="font-medium text-ink">{row["Faculty Name"]}</td>
+              <td>{row["Student 1 ID"] || "—"}</td>
+              <td>{row["Student 2 ID"] || "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function RoundView({ round, downloads }) {
   return (
     <div>
@@ -222,12 +248,17 @@ export default function App() {
   const [faculty, setFaculty] = useState([]);
   const [facultyError, setFacultyError] = useState("");
   const [facultyActionError, setFacultyActionError] = useState("");
+  const [historyError, setHistoryError] = useState("");
+  const [adminToken, setAdminToken] = useState("");
   const [resettingCapacities, setResettingCapacities] = useState(false);
   const [studentFile, setStudentFile] = useState(null);
   const [selectedSubjects, setSelectedSubjects] = useState(SUBJECTS);
   const [pendingFile, setPendingFile] = useState(null);
-  const [phaseOneFile, setPhaseOneFile] = useState(null);
   const [result, setResult] = useState(null);
+  const [historyRuns, setHistoryRuns] = useState([]);
+  const [selectedRunId, setSelectedRunId] = useState("");
+  const [historyResult, setHistoryResult] = useState(null);
+  const [historyBusy, setHistoryBusy] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [activeTab, setActiveTab] = useState("allocations");
@@ -241,6 +272,55 @@ export default function App() {
       .catch((cause) => setFacultyError(cause.message));
   }, []);
 
+  function requireAdminToken() {
+    if (adminToken.trim()) return true;
+    setError("Enter the admin token configured for this application.");
+    setHistoryError("Enter the admin token configured for this application.");
+    return false;
+  }
+
+  async function loadAllocationHistory() {
+    if (!requireAdminToken()) return;
+    setHistoryBusy(true);
+    setHistoryError("");
+    try {
+      const response = await fetch("/api/allocation-runs", {
+        headers: { Authorization: `Bearer ${adminToken.trim()}` },
+      });
+      const body = await readApiResponse(response, "Could not load allocation history.");
+      setHistoryRuns(body.runs);
+      if (!body.runs.some((run) => String(run.allocation_run_id) === selectedRunId)) {
+        setSelectedRunId(body.runs.length ? String(body.runs[0].allocation_run_id) : "");
+      }
+      setHistoryResult(null);
+    } catch (cause) {
+      setHistoryError(cause.message || "Could not load allocation history.");
+    } finally {
+      setHistoryBusy(false);
+    }
+  }
+
+  async function loadSelectedAllocationRun() {
+    if (!requireAdminToken()) return;
+    if (!selectedRunId) {
+      setHistoryError("Load history and select an allocation run first.");
+      return;
+    }
+    setHistoryBusy(true);
+    setHistoryError("");
+    try {
+      const response = await fetch(`/api/allocation-runs/${selectedRunId}`, {
+        headers: { Authorization: `Bearer ${adminToken.trim()}` },
+      });
+      const body = await readApiResponse(response, "Could not retrieve this allocation run.");
+      setHistoryResult(body);
+    } catch (cause) {
+      setHistoryError(cause.message || "Could not retrieve this allocation run.");
+    } finally {
+      setHistoryBusy(false);
+    }
+  }
+
   async function submitAllocation(event) {
     event.preventDefault();
     if (!studentFile) {
@@ -251,15 +331,21 @@ export default function App() {
       setError("Select at least one subject mark for merit scoring.");
       return;
     }
+    if (!requireAdminToken()) return;
     setBusy("phase-one");
     setError("");
     try {
       const form = new FormData();
       form.append("file", studentFile);
       selectedSubjects.forEach((subject) => form.append("selected_subjects", subject));
-      const response = await fetch("/api/allocate", { method: "POST", body: form });
+      const response = await fetch("/api/allocate", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${adminToken.trim()}` },
+        body: form,
+      });
       const body = await readApiResponse(response, "Allocation failed.");
       setResult(body);
+      setSelectedRunId(String(body.allocation_run_id));
       setActiveTab("allocations");
     } catch (cause) {
       setError(cause.message || "Allocation failed. Please try again.");
@@ -270,22 +356,28 @@ export default function App() {
 
   async function submitPhaseTwo(event) {
     event.preventDefault();
-    if (!pendingFile || !phaseOneFile) {
-      setError("Choose both the revised pending-student CSV and the phase-one allocation CSV.");
+    const allocationRunId = selectedRunId || result?.allocation_run_id;
+    if (!pendingFile || !allocationRunId) {
+      setError("Choose a revised pending-student CSV and a saved allocation run.");
       return;
     }
     if (!selectedSubjects.length) {
       setError("Select at least one subject mark for merit scoring.");
       return;
     }
+    if (!requireAdminToken()) return;
     setBusy("phase-two");
     setError("");
     try {
       const form = new FormData();
       form.append("pending_file", pendingFile);
-      form.append("phase_one_file", phaseOneFile);
+      form.append("allocation_run_id", allocationRunId);
       selectedSubjects.forEach((subject) => form.append("selected_subjects", subject));
-      const response = await fetch("/api/allocate/phase-two", { method: "POST", body: form });
+      const response = await fetch("/api/allocate/phase-two", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${adminToken.trim()}` },
+        body: form,
+      });
       const body = await readApiResponse(response, "Phase-two allocation failed.");
       setResult(body);
       setActiveTab("allocations");
@@ -301,19 +393,30 @@ export default function App() {
     setError("");
     setStudentFile(null);
     setPendingFile(null);
-    setPhaseOneFile(null);
+    setSelectedRunId("");
+    setHistoryResult(null);
   }
 
   async function resetFacultyCapacities() {
-    if (!window.confirm("Reset every faculty member's maximum capacity to 2? This affects future allocations only.")) {
+    if (!requireAdminToken()) return;
+    if (!window.confirm("Reset active faculty capacities to 2 for the next run? Saved allocation history will be preserved.")) {
       return;
     }
     setResettingCapacities(true);
     setFacultyActionError("");
     try {
-      const response = await fetch("/api/faculty/reset-capacity", { method: "POST" });
+      const response = await fetch("/api/faculty/reset-capacity", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${adminToken.trim()}` },
+      });
       const body = await readApiResponse(response, "Could not reset faculty capacities.");
       setFaculty(body.faculty);
+      setResult(null);
+      setSelectedRunId("");
+      setStudentFile(null);
+      setPendingFile(null);
+      setHistoryResult(null);
+      setActiveTab("allocations");
     } catch (cause) {
       setFacultyActionError(cause.message || "Could not reset faculty capacities.");
     } finally {
@@ -334,7 +437,7 @@ export default function App() {
           </a>
           <div className="hidden items-center gap-2 rounded-full bg-mint px-3 py-1.5 text-xs font-semibold text-brand sm:flex">
             <ShieldCheck size={14} />
-            Student data is not stored
+            Roll-number-only allocation history
           </div>
         </div>
       </header>
@@ -369,6 +472,41 @@ export default function App() {
             <span><strong>Faculty catalogue unavailable.</strong> {facultyError} Check the API and PostgreSQL connection.</span>
           </div>
         )}
+
+        <section className="mb-6 panel">
+          <div className="grid gap-4 p-5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end sm:p-6">
+            <label htmlFor="admin-api-token" className="block">
+              <span className="field-label">Admin API token</span>
+              <input
+                id="admin-api-token"
+                type="password"
+                autoComplete="off"
+                value={adminToken}
+                disabled={Boolean(busy) || historyBusy}
+                onChange={(event) => {
+                  setAdminToken(event.target.value);
+                  setHistoryRuns([]);
+                  setHistoryResult(null);
+                  setHistoryError("");
+                }}
+                className="mt-2 w-full rounded-lg border border-line bg-white px-3 py-2.5 text-sm text-ink outline-none focus:border-brand"
+              />
+              <span className="mt-2 block text-xs text-muted">
+                Configure ADMIN_API_TOKEN on the backend. The token is only held in this page and is not saved.
+              </span>
+            </label>
+            <button
+              type="button"
+              className="button-secondary justify-center"
+              onClick={loadAllocationHistory}
+              disabled={historyBusy || Boolean(busy)}
+            >
+              {historyBusy ? <LoaderCircle className="animate-spin" size={15} /> : <RotateCcw size={15} />}
+              Load saved runs
+            </button>
+          </div>
+          {historyError && <div className="alert-error mx-5 mb-5 sm:mx-6" role="alert"><AlertCircle size={16} />{historyError}</div>}
+        </section>
 
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1.08fr)_minmax(360px,0.92fr)]">
           <section className="panel">
@@ -442,7 +580,7 @@ export default function App() {
               <div>
                 <p className="section-kicker">PHASE 2</p>
                 <h2 className="mt-1 text-lg font-bold text-ink">Re-allocate pending students</h2>
-                <p className="mt-1 text-sm text-muted">Continue with new preferences and phase-one capacity.</p>
+                <p className="mt-1 text-sm text-muted">Continue a saved run with revised pending-student preferences.</p>
               </div>
               <span className="round-icon amber"><RotateCcw size={18} /></span>
             </div>
@@ -455,18 +593,15 @@ export default function App() {
                   onChange={setPendingFile}
                   inputId="pending-csv"
                 />
-                <UploadCard
-                  title="Phase-one allocation CSV"
-                  description="Faculty names and their allocated student roll numbers"
-                  file={phaseOneFile}
-                  onChange={setPhaseOneFile}
-                  inputId="phase-one-csv"
-                />
                 <div className="info-note">
                   <CircleHelp size={16} />
-                  <p>Phase two uses the selected subjects and cumulative-score ranking above, and subtracts phase-one assignments from faculty capacity.</p>
+                  <p>Choose a run from allocation history or use the run created in this session. Earlier assignments and capacity are loaded from PostgreSQL.</p>
                 </div>
-                <button className="button-secondary w-full justify-center" type="submit" disabled={Boolean(busy) || Boolean(facultyError)}>
+                <button
+                  className="button-secondary w-full justify-center"
+                  type="submit"
+                  disabled={Boolean(busy) || Boolean(facultyError) || !(selectedRunId || result?.allocation_run_id)}
+                >
                   {busy === "phase-two" ? <LoaderCircle className="animate-spin" size={17} /> : <RotateCcw size={16} />}
                   {busy === "phase-two" ? "Re-allocating…" : "Run phase-two allocation"}
                 </button>
@@ -521,6 +656,55 @@ export default function App() {
               </div>
             </details>
           ) : !facultyError ? <div className="px-6 pb-6 text-sm text-muted">Loading faculty catalogue…</div> : null}
+        </section>
+
+        <section className="mt-6 panel">
+          <div className="panel-heading">
+            <div>
+              <p className="section-kicker">SAVED RECORDS</p>
+              <h2 className="mt-1 text-lg font-bold text-ink">Allocation history</h2>
+              <p className="mt-1 text-sm text-muted">Retrieve previous runs or select one to continue allocating pending students.</p>
+            </div>
+            <span className="round-icon"><FileSpreadsheet size={19} /></span>
+          </div>
+          <div className="grid gap-3 p-5 sm:grid-cols-[minmax(0,1fr)_auto] sm:p-6">
+            <label htmlFor="allocation-run" className="block">
+              <span className="field-label">Saved allocation run</span>
+              <select
+                id="allocation-run"
+                value={selectedRunId}
+                onChange={(event) => {
+                  setSelectedRunId(event.target.value);
+                  setHistoryResult(null);
+                }}
+                className="mt-2 w-full rounded-lg border border-line bg-white px-3 py-2.5 text-sm text-ink outline-none focus:border-brand"
+              >
+                <option value="">Select a saved run</option>
+                {historyRuns.map((run) => (
+                  <option key={run.allocation_run_id} value={run.allocation_run_id}>
+                    Run #{run.allocation_run_id} · {new Date(run.created_at).toLocaleString()} · {run.allocated_count} students
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              className="button-secondary self-end justify-center"
+              onClick={loadSelectedAllocationRun}
+              disabled={!selectedRunId || historyBusy || Boolean(busy)}
+            >
+              {historyBusy ? <LoaderCircle className="animate-spin" size={15} /> : <Check size={15} />}
+              Retrieve run
+            </button>
+          </div>
+          {historyResult && (
+            <div className="border-t border-line">
+              <p className="px-5 py-4 text-sm text-muted sm:px-6">
+                Run #{historyResult.allocation_run_id} · {new Date(historyResult.created_at).toLocaleString()}
+              </p>
+              <AllocationHistoryTable rows={historyResult.allocations} />
+            </div>
+          )}
         </section>
 
         <section className="mt-8" aria-live="polite">
@@ -596,7 +780,7 @@ export default function App() {
         </section>
 
         <footer className="mt-8 flex flex-col gap-2 border-t border-line py-5 text-xs text-muted sm:flex-row sm:items-center sm:justify-between">
-          <span className="flex items-center gap-1.5"><ShieldCheck size={14} className="text-brand" />Student records are processed in memory and not saved.</span>
+          <span className="flex items-center gap-1.5"><ShieldCheck size={14} className="text-brand" />Only assigned roll numbers are kept in protected allocation history.</span>
           <span>Merit score: GATE Score + GATE Marks + selected subject marks.</span>
         </footer>
       </main>

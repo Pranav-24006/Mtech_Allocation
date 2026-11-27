@@ -4,7 +4,11 @@ from io import StringIO
 import pandas as pd
 from fastapi import HTTPException
 
-from backend.app.allocation import allocate_phase_one, allocate_phase_two
+from backend.app.allocation import (
+    allocate_phase_one,
+    allocate_phase_two,
+    allocate_phase_two_with_prior,
+)
 
 
 FACULTY = [
@@ -282,6 +286,34 @@ class AllocationTests(unittest.TestCase):
 
         self.assertEqual(phase_two["metrics"]["allocated"], 2)
         self.assertEqual(phase_two["faculty_status"][0]["Assigned Count"], 2)
+
+    def test_phase_two_can_continue_from_saved_allocation_records(self):
+        phase_two = allocate_phase_two_with_prior(
+            csv_bytes([student("NEXT", 700, 70, ["Faculty A"])]),
+            "pending.csv",
+            [
+                {
+                    "student_id": "PREVIOUS",
+                    "faculty_id": 1,
+                    "faculty_name": "Faculty A",
+                    "allocation_round": 1,
+                    "slot_number": 1,
+                }
+            ],
+            FACULTY,
+        )
+
+        self.assertEqual(phase_two["metrics"]["allocated"], 2)
+        self.assertEqual(phase_two["faculty_status"][0]["Assigned Count"], 2)
+        final_sheet = pd.read_csv(
+            StringIO(phase_two["downloads"]["allocations"]),
+            dtype=str,
+            keep_default_na=False,
+        )
+        self.assertEqual(
+            final_sheet.set_index("Faculty Name").loc["Faculty A"].tolist(),
+            ["PREVIOUS", "NEXT"],
+        )
 
     def test_phase_two_ignores_blank_rows_in_legacy_faculty_sheet(self):
         phase_one = pd.DataFrame(
