@@ -2,7 +2,7 @@ import importlib
 import os
 from contextlib import contextmanager
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 
 class FacultyCatalogueTests(TestCase):
@@ -42,3 +42,21 @@ class FacultyCatalogueTests(TestCase):
         delete_statement, delete_params = connection.execute.call_args_list[-1].args
         self.assertIn("DELETE FROM faculty WHERE name NOT IN", str(delete_statement))
         self.assertEqual(delete_params["faculty_names"], self.database.FACULTY_SEED)
+
+    def test_reset_restores_the_initial_capacity_for_every_faculty(self):
+        connection = Mock()
+
+        @contextmanager
+        def begin():
+            yield connection
+
+        db_engine = Mock()
+        db_engine.begin.side_effect = begin
+        with patch.object(self.database, "fetch_faculty", return_value=[]) as fetch_faculty:
+            result = self.database.reset_faculty_capacities(db_engine)
+
+        self.assertEqual(result, [])
+        statement, parameters = connection.execute.call_args.args
+        self.assertIn("UPDATE faculty SET max_capacity", str(statement))
+        self.assertEqual(parameters["capacity"], self.database.DEFAULT_FACULTY_CAPACITY)
+        fetch_faculty.assert_called_once_with(db_engine)

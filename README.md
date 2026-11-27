@@ -6,8 +6,10 @@ A stateless supervisor-allocation app: FastAPI and Pandas process uploaded CSVs 
 
 - Faculty catalogue synchronized with the 41 present faculty listed by the [official NIT Durgapur CSE directory](https://nitdgp.ac.in/department/computer-science-engineering/faculty-1). The directory's official name labels are used without titles.
 - CSV validation and exact faculty-name-to-ID resolution (no fuzzy matching).
-- Configurable merit total: choose GATE Score, GATE Marks, and any subset of the four subject columns. The same selected subject columns are summed for every student.
-- Four preference rounds, ranking by total merit and then GATE Score.
+- Students are ranked lexicographically by descending GATE Marks, GATE Score, Subject 1, Subject 2, Subject 3, then Subject 4; upload order breaks exact ties.
+- Four preference rounds run sequentially. Every student's Choice 1 is considered before Choice 2, and only unallocated students continue to later rounds.
+- Per-round allocation results, pending counts, and faculty capacity snapshots, with CSV exports for each round.
+- Final pending-student and available-faculty reports, plus a reset control that restores every faculty capacity to 2.
 - Phase-two allocation against capacity left by the uploaded phase-one allocation CSV.
 - In-memory CSV downloads for allocations, pending students, and faculty status.
 - No student, preference, or allocation tables; no upload or result files are persisted.
@@ -46,9 +48,11 @@ The input file must have these headers:
 
 `Email, Roll Number, Name, GATE Score, GATE Marks, Subject 1, Subject 2, Subject 3, Subject 4, Choice 1, Choice 2, Choice 3, Choice 4`
 
-Scores and marks must be numeric when present. Blank marks count as zero for selected score components. A blank or unrecognized faculty choice is skipped; choices are matched to faculty names exactly after trimming surrounding whitespace. Roll numbers must be unique within an upload.
+Scores and marks must be numeric when present. Blank marks count as zero for ranking. A blank or unrecognized faculty choice is skipped; choices are matched to faculty names exactly after trimming surrounding whitespace. Roll numbers must be unique within an upload.
 
-For phase two, upload the pending students with their revised choices and the downloaded phase-one **Final Allocation List**. The allocation file includes faculty IDs so capacity can be recovered without saving phase-one state on the server. Students already in that file cannot be allocated again.
+For phase two, upload the pending students with their revised choices and the downloaded phase-one **Final Allocation List**. The allocation file includes faculty IDs so capacity can be recovered without saving phase-one state on the server. Students already in that file cannot be allocated again. Merit rank is recalculated from the students in each uploaded CSV.
+
+The **Reset capacities** control sets every faculty member's database `max_capacity` to 2. It affects future allocation runs only; it does not change any already-generated result CSVs. The reset endpoint currently has no admin authentication, like the rest of the app, so restrict access before exposing this dashboard to untrusted users.
 
 ## Deployment
 

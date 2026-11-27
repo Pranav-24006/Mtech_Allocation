@@ -2,12 +2,17 @@ import os
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.exc import SQLAlchemyError
 
 from backend.app.allocation import allocate_phase_one, allocate_phase_two
-from backend.app.database import engine, fetch_faculty, initialize_faculty_table
+from backend.app.database import (
+    engine,
+    fetch_faculty,
+    initialize_faculty_table,
+    reset_faculty_capacities,
+)
 
 
 @asynccontextmanager
@@ -53,12 +58,20 @@ def faculty_catalogue() -> dict[str, list[dict[str, object]]]:
     return {"faculty": _faculty_or_error()}
 
 
+@app.post("/api/faculty/reset-capacity")
+def reset_capacity() -> dict[str, list[dict[str, object]]]:
+    try:
+        faculty = reset_faculty_capacities()
+    except SQLAlchemyError as error:
+        raise HTTPException(status_code=503, detail="Faculty database is unavailable.") from error
+    if not faculty:
+        raise HTTPException(status_code=503, detail="Faculty catalogue is empty.")
+    return {"faculty": faculty}
+
+
 @app.post("/api/allocate")
 async def allocate(
     file: Annotated[UploadFile, File()],
-    include_gate_score: Annotated[bool, Form()],
-    include_gate_marks: Annotated[bool, Form()],
-    selected_subjects: Annotated[list[str], Form()] = [],
 ) -> dict[str, object]:
     faculty = _faculty_or_error()
     contents = await file.read()
@@ -66,9 +79,6 @@ async def allocate(
         contents,
         file.filename or "",
         faculty,
-        include_gate_score,
-        include_gate_marks,
-        selected_subjects,
     )
 
 
@@ -76,9 +86,6 @@ async def allocate(
 async def allocate_again(
     pending_file: Annotated[UploadFile, File()],
     phase_one_file: Annotated[UploadFile, File()],
-    include_gate_score: Annotated[bool, Form()],
-    include_gate_marks: Annotated[bool, Form()],
-    selected_subjects: Annotated[list[str], Form()] = [],
 ) -> dict[str, object]:
     faculty = _faculty_or_error()
     pending_contents = await pending_file.read()
@@ -89,7 +96,4 @@ async def allocate_again(
         phase_one_contents,
         phase_one_file.filename or "",
         faculty,
-        include_gate_score,
-        include_gate_marks,
-        selected_subjects,
     )

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertCircle,
   ArrowDownToLine,
@@ -27,12 +27,6 @@ function downloadCsv(filename, contents) {
   URL.revokeObjectURL(url);
 }
 
-function appendScoring(form, scoring) {
-  form.append("include_gate_score", String(scoring.gateScore));
-  form.append("include_gate_marks", String(scoring.gateMarks));
-  scoring.subjects.forEach((subject) => form.append("selected_subjects", subject));
-}
-
 async function readApiResponse(response, fallbackMessage) {
   let body;
   try {
@@ -42,11 +36,6 @@ async function readApiResponse(response, fallbackMessage) {
   }
   if (!response.ok) throw new Error(body.detail || fallbackMessage);
   return body;
-}
-
-function formatScore(value) {
-  const score = Number(value);
-  return Number.isFinite(score) ? score.toLocaleString(undefined, { maximumFractionDigits: 2 }) : "—";
 }
 
 function UploadCard({ title, description, file, onChange, inputId }) {
@@ -115,7 +104,7 @@ function StudentTable({ rows, pending = false }) {
           <tr>
             <th>Roll number</th>
             <th>Student</th>
-            <th className="text-right">Total score</th>
+            <th className="text-right">Merit rank</th>
             {!pending && <th>Assigned faculty</th>}
           </tr>
         </thead>
@@ -124,7 +113,7 @@ function StudentTable({ rows, pending = false }) {
             <tr key={`${student["Roll Number"]}-${index}`}>
               <td className="font-medium text-ink">{student["Roll Number"]}</td>
               <td>{student.Name}</td>
-              <td className="text-right font-semibold text-ink">{formatScore(student["Total Score"])}</td>
+              <td className="text-right font-semibold text-ink">{student.Rank}</td>
               {!pending && (
                 <td>
                   {student["Assigned Faculty"] ? (
@@ -145,13 +134,66 @@ function StudentTable({ rows, pending = false }) {
   );
 }
 
+function FacultyStatusTable({ rows, emptyMessage }) {
+  if (!rows?.length) return <div className="empty-state">{emptyMessage}</div>;
+  return (
+    <div className="overflow-x-auto">
+      <table className="data-table">
+        <thead><tr><th>Faculty</th><th className="text-right">Assigned</th><th className="text-right">Remaining slots</th></tr></thead>
+        <tbody>
+          {rows.map((person) => (
+            <tr key={person.faculty_id}>
+              <td className="font-medium text-ink">{person.Faculty}</td>
+              <td className="text-right">{person["Assigned Count"]}</td>
+              <td className="text-right font-semibold text-brand">{person["Remaining Slots"]}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function RoundView({ round, downloads }) {
+  return (
+    <div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line p-5">
+        <div>
+          <h3 className="font-bold text-ink">Choice {round.round} allocations</h3>
+          <p className="mt-1 text-xs text-muted">
+            Students who could not get a supervisor remain in the next round.
+          </p>
+        </div>
+        <CsvButton
+          label={`Download round ${round.round} CSV`}
+          filename={`round-${round.round}-allocations.csv`}
+          contents={downloads[`round_${round.round}`]}
+        />
+      </div>
+      <div className="grid gap-3 border-b border-line p-4 sm:grid-cols-3">
+        <MetricCard label="Allocated this round" value={round.metrics.allocated} caption={`Evaluated ${round.choice}`} icon={Check} />
+        <MetricCard label="Still pending" value={round.metrics.pending} caption="Carry forward to the next choice" icon={CircleHelp} tone="amber" />
+        <MetricCard label="Available slots" value={round.metrics.available_slots} caption="Capacity left after this round" icon={GraduationCap} tone="blue" />
+      </div>
+      <StudentTable rows={round.allocations} />
+      <div className="border-t border-line">
+        <div className="px-5 py-4">
+          <h3 className="font-bold text-ink">Faculty capacity after Choice {round.round}</h3>
+        </div>
+        <FacultyStatusTable rows={round.faculty_status} emptyMessage="No faculty capacity data." />
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const [faculty, setFaculty] = useState([]);
   const [facultyError, setFacultyError] = useState("");
+  const [facultyActionError, setFacultyActionError] = useState("");
+  const [resettingCapacities, setResettingCapacities] = useState(false);
   const [studentFile, setStudentFile] = useState(null);
   const [pendingFile, setPendingFile] = useState(null);
   const [phaseOneFile, setPhaseOneFile] = useState(null);
-  const [scoring, setScoring] = useState({ gateScore: true, gateMarks: true, subjects: [] });
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
@@ -166,20 +208,6 @@ export default function App() {
       .catch((cause) => setFacultyError(cause.message));
   }, []);
 
-  const selectedSubjectLabel = useMemo(
-    () => scoring.subjects.length ? scoring.subjects.join(", ") : "No subject marks",
-    [scoring.subjects],
-  );
-
-  function toggleSubject(subject) {
-    setScoring((current) => ({
-      ...current,
-      subjects: current.subjects.includes(subject)
-        ? current.subjects.filter((item) => item !== subject)
-        : [...current.subjects, subject],
-    }));
-  }
-
   async function submitAllocation(event) {
     event.preventDefault();
     if (!studentFile) {
@@ -191,7 +219,6 @@ export default function App() {
     try {
       const form = new FormData();
       form.append("file", studentFile);
-      appendScoring(form, scoring);
       const response = await fetch("/api/allocate", { method: "POST", body: form });
       const body = await readApiResponse(response, "Allocation failed.");
       setResult(body);
@@ -215,7 +242,6 @@ export default function App() {
       const form = new FormData();
       form.append("pending_file", pendingFile);
       form.append("phase_one_file", phaseOneFile);
-      appendScoring(form, scoring);
       const response = await fetch("/api/allocate/phase-two", { method: "POST", body: form });
       const body = await readApiResponse(response, "Phase-two allocation failed.");
       setResult(body);
@@ -233,6 +259,23 @@ export default function App() {
     setStudentFile(null);
     setPendingFile(null);
     setPhaseOneFile(null);
+  }
+
+  async function resetFacultyCapacities() {
+    if (!window.confirm("Reset every faculty member's maximum capacity to 2? This affects future allocations only.")) {
+      return;
+    }
+    setResettingCapacities(true);
+    setFacultyActionError("");
+    try {
+      const response = await fetch("/api/faculty/reset-capacity", { method: "POST" });
+      const body = await readApiResponse(response, "Could not reset faculty capacities.");
+      setFaculty(body.faculty);
+    } catch (cause) {
+      setFacultyActionError(cause.message || "Could not reset faculty capacities.");
+    } finally {
+      setResettingCapacities(false);
+    }
   }
 
   return (
@@ -270,7 +313,7 @@ export default function App() {
         </section>
 
         <div className="mb-7 flex flex-wrap items-center gap-2 text-xs text-muted">
-          <span className="step-chip active"><span>1</span> Merit criteria</span>
+          <span className="step-chip active"><span>1</span> Merit ranking</span>
           <span className="step-line" />
           <span className={`step-chip ${result ? "active" : ""}`}><span>2</span> Allocation</span>
           <span className="step-line" />
@@ -289,57 +332,18 @@ export default function App() {
             <div className="panel-heading">
               <div>
                 <p className="section-kicker">PHASE 1</p>
-                <h2 className="mt-1 text-lg font-bold text-ink">Upload student records</h2>
-                <p className="mt-1 text-sm text-muted">Set the merit score, then allocate across four preferences.</p>
+                <h2 className="mt-1 text-lg font-bold text-ink">Rank and allocate students</h2>
+                <p className="mt-1 text-sm text-muted">Rank students, then allocate across four preferences.</p>
               </div>
               <span className="round-icon"><FileSpreadsheet size={19} /></span>
             </div>
             <form onSubmit={submitAllocation}>
               <div className="space-y-5 p-5 sm:p-6">
-                <div>
-                  <p className="field-label">Merit score includes</p>
-                  <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                    <label className="check-card">
-                      <input
-                        type="checkbox"
-                        checked={scoring.gateScore}
-                        onChange={(event) => setScoring({ ...scoring, gateScore: event.target.checked })}
-                      />
-                      <span className="check-box"><Check size={13} /></span>
-                      <span className="flex-1 text-sm font-medium">GATE Score <small className="block text-xs font-normal text-muted">out of 1000</small></span>
-                    </label>
-                    <label className="check-card">
-                      <input
-                        type="checkbox"
-                        checked={scoring.gateMarks}
-                        onChange={(event) => setScoring({ ...scoring, gateMarks: event.target.checked })}
-                      />
-                      <span className="check-box"><Check size={13} /></span>
-                      <span className="flex-1 text-sm font-medium">GATE Marks <small className="block text-xs font-normal text-muted">out of 100</small></span>
-                    </label>
-                  </div>
-                </div>
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="field-label">Subject marks to sum</p>
-                    <span className="text-xs text-muted">{selectedSubjectLabel}</span>
-                  </div>
-                  <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    {SUBJECTS.map((subject) => (
-                      <label key={subject} className="subject-choice">
-                        <input
-                          type="checkbox"
-                          checked={scoring.subjects.includes(subject)}
-                          onChange={() => toggleSubject(subject)}
-                        />
-                        <span className="check-box"><Check size={13} /></span>
-                        <span>{subject}</span>
-                      </label>
-                    ))}
-                  </div>
-                  <p className="mt-2 flex gap-1.5 text-xs leading-5 text-muted">
-                    <CircleHelp className="mt-0.5 shrink-0" size={14} />
-                    Only selected columns contribute, equally for every student. Blank marks count as zero.
+                <div className="info-note">
+                  <CircleHelp size={16} />
+                  <p>
+                    Merit order is fixed: GATE Marks, GATE Score, Subject 1, Subject 2, Subject 3, then Subject 4.
+                    Each field is a tie-breaker for the fields before it.
                   </p>
                 </div>
                 <UploadCard
@@ -385,7 +389,7 @@ export default function App() {
                 />
                 <div className="info-note">
                   <CircleHelp size={16} />
-                  <p>Phase two uses the same merit criteria above and subtracts phase-one assignments from faculty capacity.</p>
+                  <p>Phase two uses the same merit order and subtracts phase-one assignments from faculty capacity.</p>
                 </div>
                 <button className="button-secondary w-full justify-center" type="submit" disabled={Boolean(busy) || Boolean(facultyError)}>
                   {busy === "phase-two" ? <LoaderCircle className="animate-spin" size={17} /> : <RotateCcw size={16} />}
@@ -401,10 +405,27 @@ export default function App() {
             <div>
               <p className="section-kicker">FACULTY CATALOGUE</p>
               <h2 className="mt-1 text-lg font-bold text-ink">Supervisors &amp; capacity</h2>
-              <p className="mt-1 text-sm text-muted">{faculty.length} faculty members · default capacity of 2 each</p>
+              <p className="mt-1 text-sm text-muted">{faculty.length} faculty members · default capacity is 2 each</p>
             </div>
-            <span className="round-icon"><Users size={19} /></span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className="button-secondary"
+                onClick={resetFacultyCapacities}
+                disabled={!faculty.length || resettingCapacities || Boolean(busy)}
+              >
+                {resettingCapacities ? <LoaderCircle className="animate-spin" size={15} /> : <RotateCcw size={15} />}
+                {resettingCapacities ? "Resetting…" : "Reset capacities"}
+              </button>
+              <span className="round-icon"><Users size={19} /></span>
+            </div>
           </div>
+          {facultyActionError && (
+            <div className="alert-error m-5" role="alert">
+              <AlertCircle size={18} />
+              <span>{facultyActionError}</span>
+            </div>
+          )}
           {faculty.length > 0 ? (
             <details className="faculty-details">
               <summary>
@@ -438,6 +459,7 @@ export default function App() {
                 <CsvButton label="Allocations CSV" filename="final-allocation-list.csv" contents={result.downloads.allocations} />
                 <CsvButton label="Pending CSV" filename="pending-students.csv" contents={result.downloads.pending} />
                 <CsvButton label="Faculty status CSV" filename="faculty-status.csv" contents={result.downloads.faculty_status} />
+                <CsvButton label="Available faculty CSV" filename="available-faculty.csv" contents={result.downloads.available_faculty} />
               </div>
             )}
           </div>
@@ -453,8 +475,21 @@ export default function App() {
                 <button className={`result-tab ${activeTab === "allocations" ? "selected" : ""}`} onClick={() => setActiveTab("allocations")} role="tab">
                   Final allocations <span>{result?.metrics.allocated ?? 0}</span>
                 </button>
+                {(result?.rounds ?? []).map((round) => (
+                  <button
+                    key={round.round}
+                    className={`result-tab ${activeTab === `round-${round.round}` ? "selected" : ""}`}
+                    onClick={() => setActiveTab(`round-${round.round}`)}
+                    role="tab"
+                  >
+                    Round {round.round} <span>{round.metrics.allocated}</span>
+                  </button>
+                ))}
                 <button className={`result-tab ${activeTab === "pending" ? "selected" : ""}`} onClick={() => setActiveTab("pending")} role="tab">
                   Pending <span>{result?.metrics.pending ?? 0}</span>
+                </button>
+                <button className={`result-tab ${activeTab === "available" ? "selected" : ""}`} onClick={() => setActiveTab("available")} role="tab">
+                  Available faculty <span>{result?.available_faculty.length ?? 0}</span>
                 </button>
                 <button className={`result-tab ${activeTab === "faculty" ? "selected" : ""}`} onClick={() => setActiveTab("faculty")} role="tab">
                   Faculty status
@@ -462,21 +497,17 @@ export default function App() {
               </div>
             </div>
             {activeTab === "faculty" ? (
-              <div className="overflow-x-auto">
-                <table className="data-table">
-                  <thead><tr><th>Faculty</th><th className="text-right">Assigned</th><th className="text-right">Remaining slots</th></tr></thead>
-                  <tbody>
-                    {(result?.faculty_status ?? []).map((person) => (
-                      <tr key={person.faculty_id}>
-                        <td className="font-medium text-ink">{person.Faculty}</td>
-                        <td className="text-right">{person["Assigned Count"]}</td>
-                        <td className="text-right font-semibold text-brand">{person["Remaining Slots"]}</td>
-                      </tr>
-                    ))}
-                    {!result && <tr><td colSpan="3" className="py-12 text-center text-muted">Run an allocation to view faculty capacity.</td></tr>}
-                  </tbody>
-                </table>
-              </div>
+              <FacultyStatusTable rows={result?.faculty_status} emptyMessage="Run an allocation to view faculty capacity." />
+            ) : activeTab === "available" ? (
+              <FacultyStatusTable
+                rows={result?.available_faculty}
+                emptyMessage="Every faculty member is at capacity."
+              />
+            ) : activeTab.startsWith("round-") ? (
+              <RoundView
+                round={(result?.rounds ?? []).find((round) => `round-${round.round}` === activeTab)}
+                downloads={result?.downloads ?? {}}
+              />
             ) : (
               <StudentTable rows={activeTab === "pending" ? result?.pending : result?.allocations} pending={activeTab === "pending"} />
             )}
@@ -485,7 +516,7 @@ export default function App() {
 
         <footer className="mt-8 flex flex-col gap-2 border-t border-line py-5 text-xs text-muted sm:flex-row sm:items-center sm:justify-between">
           <span className="flex items-center gap-1.5"><ShieldCheck size={14} className="text-brand" />Student records are processed in memory and not saved.</span>
-          <span>Merit order: Total Score, then GATE Score.</span>
+          <span>Merit order: GATE Marks → GATE Score → Subject 1 → Subject 2 → Subject 3 → Subject 4.</span>
         </footer>
       </main>
     </div>

@@ -50,12 +50,12 @@ def csv_bytes(rows):
 
 
 class AllocationTests(unittest.TestCase):
-    def test_four_rounds_fill_capacity_in_merit_order_and_ignore_unknown_names(self):
+    def test_rounds_finish_choice_one_before_filling_choice_two_by_rank(self):
         rows = [
             student("S1", 900, 90, ["Faculty A"]),
             student("S2", 800, 90, ["Faculty A"]),
             student("S3", 700, 90, ["Faculty A", "Faculty B"]),
-            student("S4", 600, 90, ["Faculty A", "Faculty A", "Faculty B"]),
+            student("S4", 600, 90, ["Faculty A", "Faculty B"]),
             student("S5", 500, 90, ["Unknown Faculty"]),
         ]
 
@@ -63,36 +63,90 @@ class AllocationTests(unittest.TestCase):
             csv_bytes(rows),
             "students.csv",
             FACULTY,
-            True,
-            False,
-            [],
         )
 
         assigned = {row["Roll Number"]: row["Assigned Faculty"] for row in result["allocations"]}
         self.assertEqual(assigned, {"S1": "Faculty A", "S2": "Faculty A", "S3": "Faculty B", "S4": "Faculty B"})
         self.assertEqual([row["Roll Number"] for row in result["pending"]], ["S5"])
+        self.assertEqual(
+            [[row["Roll Number"] for row in allocation_round["allocations"]] for allocation_round in result["rounds"]],
+            [["S1", "S2"], ["S3", "S4"], [], []],
+        )
+        self.assertEqual([allocation_round["metrics"]["pending"] for allocation_round in result["rounds"]], [3, 1, 1, 1])
         self.assertEqual(result["faculty_status"][0]["Remaining Slots"], 0)
         self.assertEqual(result["faculty_status"][1]["Remaining Slots"], 0)
+        self.assertEqual(result["available_faculty"], [])
+        self.assertIn("Faculty,Assigned Count,Remaining Slots", result["downloads"]["available_faculty"])
+        self.assertIn("Rank,Roll Number,Name", result["downloads"]["round_3"])
 
-    def test_gate_score_breaks_ties_and_selected_subjects_contribute(self):
+    def test_ranking_prioritizes_gate_marks_then_gate_score(self):
         rows = [
-            student("LOW", 700, 80, ["Faculty A"]),
-            student("HIGH", 800, 90, ["Faculty A"]),
+            student("LOW-MARKS", 1000, 80, ["Faculty A"]),
+            student("HIGH-MARKS", 1, 90, ["Faculty A"]),
+            student("LOW-GATE", 700, 80, ["Faculty A"]),
+            student("HIGH-GATE", 800, 80, ["Faculty A"]),
         ]
-        rows[0]["Subject 1"] = 20
-        rows[1]["Subject 1"] = 10
+        rows[2]["Subject 1"] = 25
         result = allocate_phase_one(
             csv_bytes(rows),
             "students.csv",
             FACULTY,
-            False,
-            True,
-            ["Subject 1"],
         )
 
-        scores = {row["Roll Number"]: row["Total Score"] for row in result["allocations"]}
-        self.assertEqual(scores, {"LOW": 100, "HIGH": 100})
-        self.assertEqual(result["allocations"][0]["Roll Number"], "HIGH")
+        all_students = result["allocations"] + result["pending"]
+        rank_by_roll = {row["Roll Number"]: row["Rank"] for row in all_students}
+        self.assertEqual(rank_by_roll["HIGH-MARKS"], 1)
+        self.assertLess(rank_by_roll["HIGH-GATE"], rank_by_roll["LOW-GATE"])
+
+    def test_subjects_break_ties_in_subject_order(self):
+        rows = [
+            student("SUBJECT-2", 500, 80, ["Faculty A"]),
+            student("SUBJECT-1", 500, 80, ["Faculty A"]),
+            student("SUBJECT-3", 500, 80, ["Faculty A"]),
+            student("SUBJECT-4", 500, 80, ["Faculty A"]),
+        ]
+        for row in rows:
+            for subject in ("Subject 1", "Subject 2", "Subject 3", "Subject 4"):
+                row[subject] = 0
+        rows[0]["Subject 2"] = 25
+        rows[1]["Subject 1"] = 1
+        rows[2]["Subject 3"] = 1
+        rows[3]["Subject 4"] = 25
+        result = allocate_phase_one(csv_bytes(rows), "students.csv", FACULTY)
+
+        self.assertEqual(
+            [
+                row["Roll Number"]
+                for row in sorted(
+                    result["allocations"] + result["pending"],
+                    key=lambda student_row: student_row["Rank"],
+                )
+            ],
+            ["SUBJECT-1", "SUBJECT-2", "SUBJECT-3", "SUBJECT-4"],
+        )
+        self.assertEqual(
+            [
+                row["Rank"]
+                for row in sorted(
+                    result["allocations"] + result["pending"],
+                    key=lambda student_row: student_row["Rank"],
+                )
+            ],
+            [1, 2, 3, 4],
+        )
+
+    def test_exact_ranking_ties_preserve_csv_order(self):
+        rows = [
+            student("FIRST", 800, 80, ["Faculty A"]),
+            student("SECOND", 800, 80, ["Faculty A"]),
+        ]
+        result = allocate_phase_one(
+            csv_bytes(rows),
+            "students.csv",
+            [{**FACULTY[0], "max_capacity": 1}],
+        )
+
+        self.assertEqual(result["allocations"][0]["Roll Number"], "FIRST")
 
     def test_phase_two_subtracts_phase_one_capacity_and_merges_allocations(self):
         phase_one = allocate_phase_one(
@@ -103,9 +157,6 @@ class AllocationTests(unittest.TestCase):
             ]),
             "students.csv",
             FACULTY,
-            True,
-            False,
-            [],
         )
         phase_one_bytes = phase_one["downloads"]["allocations"].encode("utf-8")
         phase_two = allocate_phase_two(
@@ -117,9 +168,6 @@ class AllocationTests(unittest.TestCase):
             phase_one_bytes,
             "phase-one.csv",
             FACULTY,
-            True,
-            False,
-            [],
         )
 
         self.assertEqual(phase_two["metrics"]["allocated"], 4)
@@ -134,16 +182,13 @@ class AllocationTests(unittest.TestCase):
     def test_duplicate_roll_numbers_are_rejected(self):
         rows = [student("DUP", 800, 80, ["Faculty A"]), student("DUP", 700, 70, ["Faculty B"])]
         with self.assertRaises(HTTPException):
-            allocate_phase_one(csv_bytes(rows), "students.csv", FACULTY, True, True, [])
+            allocate_phase_one(csv_bytes(rows), "students.csv", FACULTY)
 
     def test_phase_two_accepts_a_header_only_phase_one_allocation_csv(self):
         first_run = allocate_phase_one(
             csv_bytes([student("WAITING", 800, 80, ["Unlisted Faculty"])]),
             "students.csv",
             FACULTY,
-            True,
-            False,
-            [],
         )
         result = allocate_phase_two(
             csv_bytes([student("WAITING", 800, 80, ["Faculty A"])]),
@@ -151,9 +196,6 @@ class AllocationTests(unittest.TestCase):
             first_run["downloads"]["allocations"].encode("utf-8"),
             "empty-phase-one.csv",
             FACULTY,
-            True,
-            False,
-            [],
         )
 
         self.assertEqual(result["metrics"]["allocated"], 1)

@@ -25,6 +25,18 @@ REQUIRED_COLUMNS = [
 STUDENT_COLUMNS = ["Email", "Roll Number", "Name", "GATE Score", "GATE Marks"]
 SUBJECT_COLUMNS = [f"Subject {number}" for number in range(1, 5)]
 CHOICE_COLUMNS = [f"Choice {number}" for number in range(1, 5)]
+RANKING_COLUMNS = ["GATE Marks", "GATE Score", *SUBJECT_COLUMNS]
+ALLOCATION_EXPORT_COLUMNS = [
+    "Rank",
+    "Roll Number",
+    "Name",
+    "GATE Marks",
+    "GATE Score",
+    *SUBJECT_COLUMNS,
+    "Allocation Round",
+    "faculty_id",
+    "Assigned Faculty",
+]
 
 
 def _read_csv(contents: bytes, filename: str, allow_empty: bool = False) -> pd.DataFrame:
@@ -77,28 +89,6 @@ def _faculty_lookup(faculty: list[dict[str, Any]]) -> tuple[dict[str, int], dict
     return name_to_id, id_to_name
 
 
-def _build_score(
-    students: pd.DataFrame,
-    include_gate_score: bool,
-    include_gate_marks: bool,
-    selected_subjects: list[str],
-) -> pd.Series:
-    valid_subjects = set(SUBJECT_COLUMNS)
-    if len(set(selected_subjects)) != len(selected_subjects) or not set(selected_subjects).issubset(valid_subjects):
-        raise HTTPException(status_code=400, detail="Select valid subject columns without duplicates.")
-    if not include_gate_score and not include_gate_marks and not selected_subjects:
-        raise HTTPException(status_code=400, detail="Select at least one merit-score component.")
-
-    score = pd.Series(0.0, index=students.index)
-    if include_gate_score:
-        score += students["GATE Score"]
-    if include_gate_marks:
-        score += students["GATE Marks"]
-    for subject in selected_subjects:
-        score += students[subject]
-    return score
-
-
 def _status_rows(
     faculty: list[dict[str, Any]],
     assigned_counts: dict[int, int],
@@ -120,24 +110,20 @@ def _status_rows(
 def _allocate(
     students: pd.DataFrame,
     faculty: list[dict[str, Any]],
-    include_gate_score: bool,
-    include_gate_marks: bool,
-    selected_subjects: list[str],
     prior_allocations: pd.DataFrame | None = None,
-) -> tuple[pd.DataFrame, pd.DataFrame, list[dict[str, Any]]]:
+) -> tuple[pd.DataFrame, pd.DataFrame, list[dict[str, Any]], list[dict[str, Any]]]:
     name_to_id, id_to_name = _faculty_lookup(faculty)
     scored = _validate_students(students)
-    scored["Total Score"] = _build_score(
-        scored, include_gate_score, include_gate_marks, selected_subjects
-    )
     scored["_source_order"] = range(len(scored))
     scored = scored.sort_values(
-        ["Total Score", "GATE Score", "_source_order"],
-        ascending=[False, False, True],
+        [*RANKING_COLUMNS, "_source_order"],
+        ascending=[False] * len(RANKING_COLUMNS) + [True],
         kind="mergesort",
     )
+    scored["Rank"] = range(1, len(scored) + 1)
 
     assigned_by_roll: dict[str, int] = {}
+    assignment_round_by_roll: dict[str, int] = {}
     counts: dict[int, int] = {}
     if prior_allocations is not None:
         required_prior = {"Roll Number", "faculty_id"}
@@ -187,37 +173,53 @@ def _allocate(
         int(item["faculty_id"]): int(item["max_capacity"])
         for item in faculty
     }
-    for choice in CHOICE_COLUMNS:
-        available = scored[~scored["Roll Number"].isin(assigned_by_roll)]
-        for faculty_name, faculty_id in name_to_id.items():
-            remaining = capacities[faculty_id] - counts.get(faculty_id, 0)
-            if remaining <= 0:
+    rounds: list[dict[str, Any]] = []
+    for round_number, choice in enumerate(CHOICE_COLUMNS, start=1):
+        allocated_this_round: list[str] = []
+        for _, student in scored.iterrows():
+            roll_number = str(student["Roll Number"])
+            if roll_number in assigned_by_roll:
                 continue
-            group = available[available[choice] == faculty_name]
-            for roll_number in group["Roll Number"].head(remaining):
-                assigned_by_roll[roll_number] = faculty_id
-                counts[faculty_id] = counts.get(faculty_id, 0) + 1
+            faculty_id = name_to_id.get(str(student[choice]))
+            if faculty_id is None or counts.get(faculty_id, 0) >= capacities[faculty_id]:
+                continue
+            assigned_by_roll[roll_number] = faculty_id
+            assignment_round_by_roll[roll_number] = round_number
+            counts[faculty_id] = counts.get(faculty_id, 0) + 1
+            allocated_this_round.append(roll_number)
 
-    result = scored.drop(columns=["_source_order"]).copy()
-    result["faculty_id"] = result["Roll Number"].map(assigned_by_roll).astype("Int64")
-    result["Assigned Faculty"] = result["faculty_id"].map(
-        lambda value: id_to_name.get(int(value), "") if not pd.isna(value) else ""
+        round_result = _allocation_frame(
+            scored,
+            assigned_by_roll,
+            assignment_round_by_roll,
+            id_to_name,
+        )
+        round_allocations = round_result[
+            round_result["Roll Number"].isin(allocated_this_round)
+        ].copy()
+        round_status = _status_rows(faculty, counts)
+        rounds.append(
+            {
+                "round": round_number,
+                "choice": choice,
+                "allocations": _records(round_allocations),
+                "metrics": {
+                    "allocated": len(round_allocations),
+                    "pending": int((round_result["Status"] == "Pending").sum()),
+                    "available_slots": sum(
+                        int(row["Remaining Slots"]) for row in round_status
+                    ),
+                },
+                "faculty_status": round_status,
+            }
+        )
+
+    result = _allocation_frame(
+        scored,
+        assigned_by_roll,
+        assignment_round_by_roll,
+        id_to_name,
     )
-    result["Status"] = result["faculty_id"].map(lambda value: "Allocated" if not pd.isna(value) else "Pending")
-    ordered_columns = [
-        "Email",
-        "Roll Number",
-        "Name",
-        "GATE Score",
-        "GATE Marks",
-        *SUBJECT_COLUMNS,
-        *CHOICE_COLUMNS,
-        "Total Score",
-        "faculty_id",
-        "Assigned Faculty",
-        "Status",
-    ]
-    result = result[ordered_columns]
     pending = result[result["Status"] == "Pending"].copy()
 
     status_counts = counts.copy()
@@ -229,14 +231,48 @@ def _allocate(
             faculty_id = int(row.faculty_id)
             status_counts[faculty_id] = max(status_counts.get(faculty_id, 0), counts.get(faculty_id, 0))
         status = _status_rows(faculty, status_counts)
-    return result, pending, status
+    return result, pending, status, rounds
+
+
+def _allocation_frame(
+    scored: pd.DataFrame,
+    assigned_by_roll: dict[str, int],
+    assignment_round_by_roll: dict[str, int],
+    id_to_name: dict[int, str],
+) -> pd.DataFrame:
+    result = scored.drop(columns=["_source_order"]).copy()
+    result["faculty_id"] = result["Roll Number"].map(assigned_by_roll).astype("Int64")
+    result["Allocation Round"] = result["Roll Number"].map(assignment_round_by_roll).astype("Int64")
+    result["Assigned Faculty"] = result["faculty_id"].map(
+        lambda value: id_to_name.get(int(value), "") if not pd.isna(value) else ""
+    )
+    result["Status"] = result["faculty_id"].map(lambda value: "Allocated" if not pd.isna(value) else "Pending")
+    ordered_columns = [
+        "Rank",
+        "Email",
+        "Roll Number",
+        "Name",
+        "GATE Score",
+        "GATE Marks",
+        *SUBJECT_COLUMNS,
+        *CHOICE_COLUMNS,
+        "Allocation Round",
+        "faculty_id",
+        "Assigned Faculty",
+        "Status",
+    ]
+    return result[ordered_columns]
 
 
 def _csv_text(frame: pd.DataFrame, columns: list[str] | None = None) -> str:
     output = StringIO()
-    selected = frame if columns is None else frame[columns]
+    selected = frame if columns is None else frame.reindex(columns=columns)
     selected.to_csv(output, index=False)
     return output.getvalue()
+
+
+def _allocation_csv(frame: pd.DataFrame) -> str:
+    return _csv_text(frame, ALLOCATION_EXPORT_COLUMNS)
 
 
 def _records(frame: pd.DataFrame) -> list[dict[str, Any]]:
@@ -261,19 +297,10 @@ def allocate_phase_one(
     contents: bytes,
     filename: str,
     faculty: list[dict[str, Any]],
-    include_gate_score: bool,
-    include_gate_marks: bool,
-    selected_subjects: list[str],
 ) -> dict[str, Any]:
     students = _validate_students(_read_csv(contents, filename))
-    allocations, pending, status = _allocate(
-        students,
-        faculty,
-        include_gate_score,
-        include_gate_marks,
-        selected_subjects,
-    )
-    return _result_payload(allocations, pending, status, len(students))
+    allocations, pending, status, rounds = _allocate(students, faculty)
+    return _result_payload(allocations, pending, status, len(students), rounds=rounds)
 
 
 def allocate_phase_two(
@@ -282,20 +309,10 @@ def allocate_phase_two(
     phase_one_contents: bytes,
     phase_one_filename: str,
     faculty: list[dict[str, Any]],
-    include_gate_score: bool,
-    include_gate_marks: bool,
-    selected_subjects: list[str],
 ) -> dict[str, Any]:
     pending_students = _validate_students(_read_csv(pending_contents, pending_filename))
     prior_frame = _read_csv(phase_one_contents, phase_one_filename, allow_empty=True)
-    phase_two, pending, status = _allocate(
-        pending_students,
-        faculty,
-        include_gate_score,
-        include_gate_marks,
-        selected_subjects,
-        prior_frame,
-    )
+    phase_two, pending, status, rounds = _allocate(pending_students, faculty, prior_frame)
     prior_allocated = prior_frame.copy()
     if "faculty_id" not in prior_allocated.columns:
         raise HTTPException(
@@ -312,7 +329,14 @@ def allocate_phase_two(
     else:
         final = pd.concat([prior_allocated, newly_allocated], ignore_index=True)
     pending_columns = [column for column in pending.columns if column != "Status"]
-    return _result_payload(final, pending, status, len(final) + len(pending), pending_columns)
+    return _result_payload(
+        final,
+        pending,
+        status,
+        len(final) + len(pending),
+        pending_columns,
+        rounds,
+    )
 
 
 def _result_payload(
@@ -321,6 +345,7 @@ def _result_payload(
     status: list[dict[str, Any]],
     total_students: int,
     pending_columns: list[str] | None = None,
+    rounds: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     final_allocations = allocations[allocations["Status"] == "Allocated"].copy() if "Status" in allocations else allocations.copy()
     pending_data = pending.copy()
@@ -328,6 +353,21 @@ def _result_payload(
         pending_data = pending_data.drop(columns=["Status"])
     if pending_columns:
         pending_data = pending_data[pending_columns]
+    available_faculty = [row for row in status if int(row["Remaining Slots"]) > 0]
+    round_results = rounds or []
+    downloads = {
+        "allocations": _allocation_csv(final_allocations),
+        "pending": _csv_text(pending_data),
+        "faculty_status": _csv_text(pd.DataFrame(status), ["Faculty", "Assigned Count", "Remaining Slots"]),
+        "available_faculty": _csv_text(
+            pd.DataFrame(available_faculty),
+            ["Faculty", "Assigned Count", "Remaining Slots"],
+        ),
+    }
+    for round_result in round_results:
+        round_number = int(round_result["round"])
+        round_allocations = pd.DataFrame(round_result["allocations"])
+        downloads[f"round_{round_number}"] = _allocation_csv(round_allocations)
     return {
         "metrics": {
             "total_students": total_students,
@@ -338,12 +378,7 @@ def _result_payload(
         "allocations": _records(final_allocations),
         "pending": _records(pending_data),
         "faculty_status": status,
-        "downloads": {
-            "allocations": _csv_text(
-                final_allocations,
-                [column for column in ["Roll Number", "Name", "Total Score", "faculty_id", "Assigned Faculty"] if column in final_allocations],
-            ),
-            "pending": _csv_text(pending_data),
-            "faculty_status": _csv_text(pd.DataFrame(status), ["Faculty", "Assigned Count", "Remaining Slots"]),
-        },
+        "available_faculty": available_faculty,
+        "rounds": round_results,
+        "downloads": downloads,
     }
