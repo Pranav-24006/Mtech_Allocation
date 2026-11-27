@@ -37,6 +37,13 @@ ALLOCATION_EXPORT_COLUMNS = [
     "faculty_id",
     "Assigned Faculty",
 ]
+FACULTY_STUDENT_EXPORT_COLUMNS = [
+    "Faculty ID",
+    "Faculty",
+    "Student ID (Roll Number)",
+    "Student Name",
+    "Allocation Round",
+]
 
 
 def _read_csv(contents: bytes, filename: str, allow_empty: bool = False) -> pd.DataFrame:
@@ -275,6 +282,52 @@ def _allocation_csv(frame: pd.DataFrame) -> str:
     return _csv_text(frame, ALLOCATION_EXPORT_COLUMNS)
 
 
+def _faculty_student_rows(
+    allocations: pd.DataFrame,
+    faculty_status: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    faculty_ids = (
+        pd.to_numeric(allocations["faculty_id"], errors="coerce")
+        if "faculty_id" in allocations
+        else pd.Series(index=allocations.index, dtype="float64")
+    )
+    rows: list[dict[str, Any]] = []
+    for faculty in faculty_status:
+        faculty_id = int(faculty["faculty_id"])
+        assigned = allocations.loc[faculty_ids == faculty_id]
+        if "Rank" in assigned:
+            assigned = assigned.assign(
+                _numeric_rank=pd.to_numeric(assigned["Rank"], errors="coerce")
+            ).sort_values("_numeric_rank", kind="mergesort", na_position="last")
+        if assigned.empty:
+            rows.append(
+                {
+                    "Faculty ID": faculty_id,
+                    "Faculty": faculty["Faculty"],
+                    "Student ID (Roll Number)": "",
+                    "Student Name": "",
+                    "Allocation Round": "",
+                }
+            )
+            continue
+        for _, student in assigned.iterrows():
+            roll_number = student.get("Roll Number", "")
+            student_name = student.get("Name", "")
+            allocation_round = student.get("Allocation Round", "")
+            rows.append(
+                {
+                    "Faculty ID": faculty_id,
+                    "Faculty": faculty["Faculty"],
+                    "Student ID (Roll Number)": "" if pd.isna(roll_number) else str(roll_number),
+                    "Student Name": "" if pd.isna(student_name) else str(student_name),
+                    "Allocation Round": (
+                        "" if pd.isna(allocation_round) else int(allocation_round)
+                    ),
+                }
+            )
+    return rows
+
+
 def _records(frame: pd.DataFrame) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     for row in frame.to_dict(orient="records"):
@@ -354,9 +407,13 @@ def _result_payload(
     if pending_columns:
         pending_data = pending_data[pending_columns]
     available_faculty = [row for row in status if int(row["Remaining Slots"]) > 0]
+    faculty_student_allocations = _faculty_student_rows(final_allocations, status)
     round_results = rounds or []
     downloads = {
         "allocations": _allocation_csv(final_allocations),
+        "faculty_student_allocations": _csv_text(
+            pd.DataFrame(faculty_student_allocations, columns=FACULTY_STUDENT_EXPORT_COLUMNS)
+        ),
         "pending": _csv_text(pending_data),
         "faculty_status": _csv_text(pd.DataFrame(status), ["Faculty", "Assigned Count", "Remaining Slots"]),
         "available_faculty": _csv_text(
@@ -376,6 +433,7 @@ def _result_payload(
             "available_slots": sum(int(row["Remaining Slots"]) for row in status),
         },
         "allocations": _records(final_allocations),
+        "faculty_student_allocations": faculty_student_allocations,
         "pending": _records(pending_data),
         "faculty_status": status,
         "available_faculty": available_faculty,

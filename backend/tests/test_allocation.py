@@ -76,8 +76,31 @@ class AllocationTests(unittest.TestCase):
         self.assertEqual(result["faculty_status"][0]["Remaining Slots"], 0)
         self.assertEqual(result["faculty_status"][1]["Remaining Slots"], 0)
         self.assertEqual(result["available_faculty"], [])
+        self.assertIn("Faculty ID,Faculty,Student ID (Roll Number)", result["downloads"]["faculty_student_allocations"])
         self.assertIn("Faculty,Assigned Count,Remaining Slots", result["downloads"]["available_faculty"])
         self.assertIn("Rank,Roll Number,Name", result["downloads"]["round_3"])
+
+    def test_faculty_student_sheet_lists_ids_and_empty_faculty_rows(self):
+        result = allocate_phase_one(
+            csv_bytes([student("STUDENT-1", 800, 90, ["Faculty A"], "Student One")]),
+            "students.csv",
+            FACULTY,
+        )
+        sheet = pd.read_csv(
+            StringIO(result["downloads"]["faculty_student_allocations"]),
+            dtype=str,
+            keep_default_na=False,
+        )
+
+        self.assertEqual(len(sheet), len(FACULTY))
+        assigned = sheet[sheet["Faculty"] == "Faculty A"].iloc[0]
+        unassigned = sheet[sheet["Faculty"] == "Faculty B"].iloc[0]
+        self.assertEqual(assigned["Faculty ID"], "1")
+        self.assertEqual(assigned["Student ID (Roll Number)"], "STUDENT-1")
+        self.assertEqual(assigned["Student Name"], "Student One")
+        self.assertEqual(assigned["Allocation Round"], "1")
+        self.assertEqual(unassigned["Faculty ID"], "2")
+        self.assertEqual(unassigned["Student ID (Roll Number)"], "")
 
     def test_ranking_prioritizes_gate_score_then_gate_marks(self):
         rows = [
@@ -179,6 +202,11 @@ class AllocationTests(unittest.TestCase):
         )
         self.assertEqual(phase_two["faculty_status"][0]["Assigned Count"], 2)
         self.assertEqual(phase_two["faculty_status"][1]["Assigned Count"], 2)
+        faculty_student_rows = phase_two["faculty_student_allocations"]
+        self.assertEqual(
+            {row["Student ID (Roll Number)"] for row in faculty_student_rows if row["Student ID (Roll Number)"]},
+            {"FIRST-A", "FIRST-B", "FIRST-C", "NEXT"},
+        )
 
     def test_duplicate_roll_numbers_are_rejected(self):
         rows = [student("DUP", 800, 80, ["Faculty A"]), student("DUP", 700, 70, ["Faculty B"])]

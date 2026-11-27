@@ -10,8 +10,9 @@ A stateless supervisor-allocation app: FastAPI and Pandas process uploaded CSVs 
 - Four preference rounds run sequentially. Every student's Choice 1 is considered before Choice 2, and only unallocated students continue to later rounds.
 - Per-round allocation results, pending counts, and faculty capacity snapshots, with CSV exports for each round.
 - Final pending-student and available-faculty reports, plus a reset control that restores every faculty capacity to 2.
+- A faculty-first final allocation sheet listing each faculty member beside their assigned student ID, student name, and allocation round; faculty with no assignments are still included with blank student fields.
 - Phase-two allocation against capacity left by the uploaded phase-one allocation CSV.
-- In-memory CSV downloads for allocations, pending students, and faculty status.
+- In-memory CSV downloads for allocations, the faculty-student sheet, pending students, available faculty, and faculty status.
 - No student, preference, or allocation tables; no upload or result files are persisted.
 
 ## Requirements

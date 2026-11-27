@@ -154,6 +154,36 @@ function FacultyStatusTable({ rows, emptyMessage }) {
   );
 }
 
+function FacultyStudentTable({ rows }) {
+  if (!rows?.length) return <div className="empty-state">Run an allocation to generate the faculty-student sheet.</div>;
+  return (
+    <div className="overflow-x-auto">
+      <table className="data-table">
+        <thead>
+          <tr>
+            <th>Faculty ID</th>
+            <th>Faculty</th>
+            <th>Student ID (Roll Number)</th>
+            <th>Student name</th>
+            <th className="text-right">Round</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={`${row["Faculty ID"]}-${row["Student ID (Roll Number)"] || "unassigned"}`}>
+              <td>{row["Faculty ID"]}</td>
+              <td className="font-medium text-ink">{row.Faculty}</td>
+              <td>{row["Student ID (Roll Number)"] || "—"}</td>
+              <td>{row["Student Name"] || "—"}</td>
+              <td className="text-right">{row["Allocation Round"] || "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function RoundView({ round, downloads }) {
   return (
     <div>
@@ -464,6 +494,7 @@ export default function App() {
             {result && (
               <div className="flex flex-wrap gap-2">
                 <CsvButton label="Allocations CSV" filename="final-allocation-list.csv" contents={result.downloads.allocations} />
+                <CsvButton label="Faculty-student sheet CSV" filename="faculty-student-allocation.csv" contents={result.downloads.faculty_student_allocations} />
                 <CsvButton label="Pending CSV" filename="pending-students.csv" contents={result.downloads.pending} />
                 <CsvButton label="Faculty status CSV" filename="faculty-status.csv" contents={result.downloads.faculty_status} />
                 <CsvButton label="Available faculty CSV" filename="available-faculty.csv" contents={result.downloads.available_faculty} />
@@ -481,6 +512,9 @@ export default function App() {
               <div className="tab-list" role="tablist" aria-label="Allocation result views">
                 <button className={`result-tab ${activeTab === "allocations" ? "selected" : ""}`} onClick={() => setActiveTab("allocations")} role="tab">
                   Final allocations <span>{result?.metrics.allocated ?? 0}</span>
+                </button>
+                <button className={`result-tab ${activeTab === "faculty-students" ? "selected" : ""}`} onClick={() => setActiveTab("faculty-students")} role="tab">
+                  Faculty-student sheet <span>{result?.metrics.allocated ?? 0}</span>
                 </button>
                 {(result?.rounds ?? []).map((round) => (
                   <button
@@ -505,6 +539,8 @@ export default function App() {
             </div>
             {activeTab === "faculty" ? (
               <FacultyStatusTable rows={result?.faculty_status} emptyMessage="Run an allocation to view faculty capacity." />
+            ) : activeTab === "faculty-students" ? (
+              <FacultyStudentTable rows={result?.faculty_student_allocations} />
             ) : activeTab === "available" ? (
               <FacultyStatusTable
                 rows={result?.available_faculty}
