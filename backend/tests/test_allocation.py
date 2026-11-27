@@ -76,6 +76,20 @@ class AllocationTests(unittest.TestCase):
         self.assertEqual(result["faculty_status"][0]["Remaining Slots"], 0)
         self.assertEqual(result["faculty_status"][1]["Remaining Slots"], 0)
         self.assertEqual(result["available_faculty"], [])
+        final_sheet = pd.read_csv(
+            StringIO(result["downloads"]["allocations"]),
+            dtype=str,
+            keep_default_na=False,
+        )
+        self.assertEqual(list(final_sheet.columns), ["Faculty Name", "Student 1 ID", "Student 2 ID"])
+        self.assertEqual(
+            final_sheet.set_index("Faculty Name").loc["Faculty A"].tolist(),
+            ["S1", "S2"],
+        )
+        self.assertEqual(
+            final_sheet.set_index("Faculty Name").loc["Faculty B"].tolist(),
+            ["S3", "S4"],
+        )
         self.assertIn("Faculty ID,Faculty,Student ID (Roll Number)", result["downloads"]["faculty_student_allocations"])
         self.assertIn("Faculty,Assigned Count,Remaining Slots", result["downloads"]["available_faculty"])
         self.assertIn("Rank,Roll Number,Name", result["downloads"]["round_3"])
@@ -101,6 +115,17 @@ class AllocationTests(unittest.TestCase):
         self.assertEqual(assigned["Allocation Round"], "1")
         self.assertEqual(unassigned["Faculty ID"], "2")
         self.assertEqual(unassigned["Student ID (Roll Number)"], "")
+        final_sheet = pd.read_csv(
+            StringIO(result["downloads"]["allocations"]),
+            dtype=str,
+            keep_default_na=False,
+        )
+        self.assertEqual(
+            list(final_sheet.columns),
+            ["Faculty Name", "Student 1 ID", "Student 2 ID"],
+        )
+        self.assertEqual(final_sheet.iloc[0].tolist(), ["Faculty A", "STUDENT-1", ""])
+        self.assertEqual(final_sheet.iloc[1].tolist(), ["Faculty B", "", ""])
 
     def test_ranking_uses_cumulative_score_not_component_priority(self):
         rows = [
@@ -244,6 +269,38 @@ class AllocationTests(unittest.TestCase):
 
         self.assertEqual(result["metrics"]["allocated"], 1)
         self.assertEqual(result["allocations"][0]["Roll Number"], "WAITING")
+
+    def test_phase_two_still_accepts_legacy_detailed_allocation_csv(self):
+        phase_one = pd.DataFrame([{"Roll Number": "PREVIOUS", "faculty_id": 1}])
+        phase_two = allocate_phase_two(
+            csv_bytes([student("NEXT", 700, 70, ["Faculty A"])]),
+            "pending.csv",
+            phase_one.to_csv(index=False).encode("utf-8"),
+            "legacy-phase-one.csv",
+            FACULTY,
+        )
+
+        self.assertEqual(phase_two["metrics"]["allocated"], 2)
+        self.assertEqual(phase_two["faculty_status"][0]["Assigned Count"], 2)
+
+    def test_phase_two_ignores_blank_rows_in_legacy_faculty_sheet(self):
+        phase_one = pd.DataFrame(
+            [
+                {"Faculty ID": 1, "Faculty": "Faculty A", "Student ID (Roll Number)": "PREVIOUS", "Student Name": "Prior Student"},
+                {"Faculty ID": 2, "Faculty": "Faculty B", "Student ID (Roll Number)": "", "Student Name": ""},
+            ]
+        )
+        phase_two = allocate_phase_two(
+            csv_bytes([student("NEXT", 700, 70, ["Faculty A"])]),
+            "pending.csv",
+            phase_one.to_csv(index=False).encode("utf-8"),
+            "legacy-faculty-sheet.csv",
+            FACULTY,
+        )
+
+        self.assertEqual(phase_two["metrics"]["allocated"], 2)
+        self.assertEqual(phase_two["faculty_status"][0]["Assigned Count"], 2)
+        self.assertEqual(phase_two["faculty_status"][1]["Assigned Count"], 0)
 
 
 if __name__ == "__main__":

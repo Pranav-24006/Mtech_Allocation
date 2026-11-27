@@ -457,7 +457,7 @@ export default function App() {
                 />
                 <UploadCard
                   title="Phase-one allocation CSV"
-                  description="The Final Allocation List export, including faculty_id"
+                  description="Faculty names and their allocated student roll numbers"
                   file={phaseOneFile}
                   onChange={setPhaseOneFile}
                   inputId="phase-one-csv"
@@ -531,7 +531,7 @@ export default function App() {
             </div>
             {result && (
               <div className="flex flex-wrap gap-2">
-                <CsvButton label="Allocations CSV" filename="final-allocation-list.csv" contents={result.downloads.allocations} />
+                <CsvButton label="Final allocation CSV" filename="final-allocation-list.csv" contents={result.downloads.allocations} />
                 <CsvButton label="Faculty-student sheet CSV" filename="faculty-student-allocation.csv" contents={result.downloads.faculty_student_allocations} />
                 <CsvButton label="Pending CSV" filename="pending-students.csv" contents={result.downloads.pending} />
                 <CsvButton label="Faculty status CSV" filename="faculty-status.csv" contents={result.downloads.faculty_status} />

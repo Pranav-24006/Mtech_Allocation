@@ -25,6 +25,11 @@ REQUIRED_COLUMNS = [
 STUDENT_COLUMNS = ["Email", "Roll Number", "Name", "GATE Score", "GATE Marks"]
 SUBJECT_COLUMNS = [f"Subject {number}" for number in range(1, 5)]
 CHOICE_COLUMNS = [f"Choice {number}" for number in range(1, 5)]
+FINAL_ALLOCATION_COLUMNS = [
+    "Faculty Name",
+    "Student 1 ID",
+    "Student 2 ID",
+]
 ALLOCATION_EXPORT_COLUMNS = [
     "Rank",
     "Roll Number",
@@ -332,11 +337,118 @@ def _faculty_student_rows(
                     "Student ID (Roll Number)": "" if pd.isna(roll_number) else str(roll_number),
                     "Student Name": "" if pd.isna(student_name) else str(student_name),
                     "Allocation Round": (
-                        "" if pd.isna(allocation_round) else int(allocation_round)
+                        ""
+                        if pd.isna(allocation_round) or str(allocation_round).strip() == ""
+                        else int(allocation_round)
                     ),
                 }
             )
     return rows
+
+
+def _final_allocation_rows(
+    allocations: pd.DataFrame,
+    faculty_status: list[dict[str, Any]],
+) -> list[dict[str, str]]:
+    students_by_faculty: dict[int, list[str]] = {}
+    for row in _faculty_student_rows(allocations, faculty_status):
+        student_id = row["Student ID (Roll Number)"]
+        if student_id:
+            students_by_faculty.setdefault(int(row["Faculty ID"]), []).append(student_id)
+
+    rows = []
+    for faculty in faculty_status:
+        faculty_id = int(faculty["faculty_id"])
+        assigned = students_by_faculty.get(faculty_id, [])
+        if len(assigned) > 2:
+            raise HTTPException(
+                status_code=400,
+                detail="The final allocation CSV supports a maximum of two students per faculty member.",
+            )
+        rows.append(
+            {
+                "Faculty Name": str(faculty["Faculty"]),
+                "Student 1 ID": assigned[0] if assigned else "",
+                "Student 2 ID": assigned[1] if len(assigned) > 1 else "",
+            }
+        )
+    return rows
+
+
+def _normalize_phase_one_allocations(
+    frame: pd.DataFrame,
+    faculty: list[dict[str, Any]],
+) -> pd.DataFrame:
+    if {"Roll Number", "faculty_id"}.issubset(frame.columns):
+        return frame
+
+    name_to_id, _ = _faculty_lookup(faculty)
+    if set(FINAL_ALLOCATION_COLUMNS).issubset(frame.columns):
+        rows = []
+        for _, row in frame.iterrows():
+            faculty_name = str(row["Faculty Name"]).strip()
+            student_ids = [
+                str(row[column]).strip()
+                for column in FINAL_ALLOCATION_COLUMNS[1:]
+                if str(row[column]).strip()
+            ]
+            if not student_ids:
+                continue
+            faculty_id = name_to_id.get(faculty_name)
+            if faculty_id is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Phase-one allocation CSV contains a faculty name not present in the current catalogue.",
+                )
+            rows.extend(
+                {
+                    "Roll Number": student_id,
+                    "faculty_id": faculty_id,
+                    "Assigned Faculty": faculty_name,
+                    "Status": "Allocated",
+                }
+                for student_id in student_ids
+            )
+        return pd.DataFrame(
+            rows,
+            columns=["Roll Number", "faculty_id", "Assigned Faculty", "Status"],
+        )
+
+    if {"Faculty ID", "Student ID (Roll Number)"}.issubset(frame.columns):
+        rows = []
+        for _, row in frame.iterrows():
+            student_id = str(row["Student ID (Roll Number)"]).strip()
+            if not student_id:
+                continue
+            rows.append(
+                {
+                    "faculty_id": row["Faculty ID"],
+                    "Roll Number": student_id,
+                    "Assigned Faculty": row.get("Faculty", ""),
+                    "Name": row.get("Student Name", ""),
+                    "Allocation Round": row.get("Allocation Round", ""),
+                    "Status": "Allocated",
+                }
+            )
+        return pd.DataFrame(
+            rows,
+            columns=[
+                "faculty_id",
+                "Roll Number",
+                "Assigned Faculty",
+                "Name",
+                "Allocation Round",
+                "Status",
+            ],
+        )
+
+    raise HTTPException(
+        status_code=400,
+        detail=(
+            "Phase-one allocation CSV must contain Roll Number and faculty_id, "
+            "or Faculty Name, Student 1 ID, and Student 2 ID."
+        ),
+    )
 
 
 def _records(frame: pd.DataFrame) -> list[dict[str, Any]]:
@@ -377,7 +489,10 @@ def allocate_phase_two(
     selected_subjects: list[str] | None = None,
 ) -> dict[str, Any]:
     pending_students = _validate_students(_read_csv(pending_contents, pending_filename))
-    prior_frame = _read_csv(phase_one_contents, phase_one_filename, allow_empty=True)
+    prior_frame = _normalize_phase_one_allocations(
+        _read_csv(phase_one_contents, phase_one_filename, allow_empty=True),
+        faculty,
+    )
     phase_two, pending, status, rounds = _allocate(
         pending_students,
         faculty,
@@ -385,11 +500,6 @@ def allocate_phase_two(
         selected_subjects,
     )
     prior_allocated = prior_frame.copy()
-    if "faculty_id" not in prior_allocated.columns:
-        raise HTTPException(
-            status_code=400,
-            detail="Phase-one allocation CSV must contain a faculty_id column.",
-        )
     prior_allocated = prior_allocated[pd.to_numeric(prior_allocated["faculty_id"], errors="coerce").notna()]
     prior_allocated["Status"] = "Allocated"
     newly_allocated = phase_two[phase_two["Status"] == "Allocated"]
@@ -426,9 +536,12 @@ def _result_payload(
         pending_data = pending_data[pending_columns]
     available_faculty = [row for row in status if int(row["Remaining Slots"]) > 0]
     faculty_student_allocations = _faculty_student_rows(final_allocations, status)
+    final_allocation_rows = _final_allocation_rows(final_allocations, status)
     round_results = rounds or []
     downloads = {
-        "allocations": _allocation_csv(final_allocations),
+        "allocations": _csv_text(
+            pd.DataFrame(final_allocation_rows, columns=FINAL_ALLOCATION_COLUMNS)
+        ),
         "faculty_student_allocations": _csv_text(
             pd.DataFrame(faculty_student_allocations, columns=FACULTY_STUDENT_EXPORT_COLUMNS)
         ),

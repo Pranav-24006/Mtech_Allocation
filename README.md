@@ -10,7 +10,8 @@ A stateless supervisor-allocation app: FastAPI and Pandas process uploaded CSVs 
 - Four preference rounds run sequentially. Every student's Choice 1 is considered before Choice 2, and only unallocated students continue to later rounds.
 - Per-round allocation results, pending counts, and faculty capacity snapshots, with CSV exports for each round.
 - Final pending-student and available-faculty reports, plus a reset control that restores every faculty capacity to 2.
-- A faculty-first final allocation sheet listing each faculty member beside their assigned student ID, student name, and allocation round; faculty with no assignments are still included with blank student fields.
+- A compact final allocation CSV with exactly three columns: faculty name, student 1 ID, and student 2 ID. Student IDs are roll numbers; faculty with no assignments have blank student fields.
+- A detailed faculty-student sheet listing student IDs, names, and allocation rounds.
 - Phase-two allocation against capacity left by the uploaded phase-one allocation CSV.
 - In-memory CSV downloads for allocations, the faculty-student sheet, pending students, available faculty, and faculty status.
 - No student, preference, or allocation tables; no upload or result files are persisted.
@@ -51,7 +52,7 @@ The input file must have these headers:
 
 Scores and marks must be numeric when present. Blank marks count as zero for ranking. A blank or unrecognized faculty choice is skipped; choices are matched to faculty names exactly after trimming surrounding whitespace. Roll numbers must be unique within an upload.
 
-For phase two, upload the pending students with their revised choices and the downloaded phase-one **Final Allocation List**. The allocation file includes faculty IDs so capacity can be recovered without saving phase-one state on the server. Students already in that file cannot be allocated again. Merit rank is recalculated from the students in each uploaded CSV.
+For phase two, upload the pending students with their revised choices and the downloaded phase-one **Final Allocation List**. Faculty names in the compact allocation CSV are mapped to the current catalogue to recover capacity without saving student data on the server. Students already in that file cannot be allocated again. Earlier detailed allocation CSVs with `Roll Number` and `faculty_id` are also accepted.
 
 Use [example-students.csv](./frontend/public/example-students.csv) to test Phase 1. It contains synthetic student data and demonstrates cumulative scoring, all four rounds, and a pending student. Choose the subject marks to include before running Phase 1; Phase 2 uses the same selection. The same file is available from the dashboard's “Download synthetic example CSV” link.
 
