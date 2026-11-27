@@ -6,7 +6,7 @@ A stateless supervisor-allocation app: FastAPI and Pandas process uploaded CSVs 
 
 - Faculty catalogue synchronized with the 41 present faculty listed by the [official NIT Durgapur CSE directory](https://nitdgp.ac.in/department/computer-science-engineering/faculty-1). The directory's official name labels are used without titles.
 - CSV validation and exact faculty-name-to-ID resolution (no fuzzy matching).
-- Students are ranked lexicographically by descending GATE Marks, GATE Score, Subject 1, Subject 2, Subject 3, then Subject 4; upload order breaks exact ties.
+- Students are ranked lexicographically by descending GATE Score, GATE Marks, Subject 1, Subject 2, Subject 3, then Subject 4; upload order breaks exact ties.
 - Four preference rounds run sequentially. Every student's Choice 1 is considered before Choice 2, and only unallocated students continue to later rounds.
 - Per-round allocation results, pending counts, and faculty capacity snapshots, with CSV exports for each round.
 - Final pending-student and available-faculty reports, plus a reset control that restores every faculty capacity to 2.

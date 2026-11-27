@@ -342,7 +342,7 @@ export default function App() {
                 <div className="info-note">
                   <CircleHelp size={16} />
                   <p>
-                    Merit order is fixed: GATE Marks, GATE Score, Subject 1, Subject 2, Subject 3, then Subject 4.
+                    Merit order is fixed: GATE Score, GATE Marks, Subject 1, Subject 2, Subject 3, then Subject 4.
                     Each field is a tie-breaker for the fields before it.
                   </p>
                 </div>
@@ -523,7 +523,7 @@ export default function App() {
 
         <footer className="mt-8 flex flex-col gap-2 border-t border-line py-5 text-xs text-muted sm:flex-row sm:items-center sm:justify-between">
           <span className="flex items-center gap-1.5"><ShieldCheck size={14} className="text-brand" />Student records are processed in memory and not saved.</span>
-          <span>Merit order: GATE Marks → GATE Score → Subject 1 → Subject 2 → Subject 3 → Subject 4.</span>
+          <span>Merit order: GATE Score → GATE Marks → Subject 1 → Subject 2 → Subject 3 → Subject 4.</span>
         </footer>
       </main>
     </div>

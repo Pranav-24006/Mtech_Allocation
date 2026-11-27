@@ -79,7 +79,7 @@ class AllocationTests(unittest.TestCase):
         self.assertIn("Faculty,Assigned Count,Remaining Slots", result["downloads"]["available_faculty"])
         self.assertIn("Rank,Roll Number,Name", result["downloads"]["round_3"])
 
-    def test_ranking_prioritizes_gate_marks_then_gate_score(self):
+    def test_ranking_prioritizes_gate_score_then_gate_marks(self):
         rows = [
             student("LOW-MARKS", 1000, 80, ["Faculty A"]),
             student("HIGH-MARKS", 1, 90, ["Faculty A"]),
@@ -95,7 +95,8 @@ class AllocationTests(unittest.TestCase):
 
         all_students = result["allocations"] + result["pending"]
         rank_by_roll = {row["Roll Number"]: row["Rank"] for row in all_students}
-        self.assertEqual(rank_by_roll["HIGH-MARKS"], 1)
+        self.assertEqual(rank_by_roll["LOW-MARKS"], 1)
+        self.assertEqual(rank_by_roll["HIGH-MARKS"], 4)
         self.assertLess(rank_by_roll["HIGH-GATE"], rank_by_roll["LOW-GATE"])
 
     def test_subjects_break_ties_in_subject_order(self):

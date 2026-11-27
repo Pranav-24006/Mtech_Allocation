@@ -25,7 +25,7 @@ REQUIRED_COLUMNS = [
 STUDENT_COLUMNS = ["Email", "Roll Number", "Name", "GATE Score", "GATE Marks"]
 SUBJECT_COLUMNS = [f"Subject {number}" for number in range(1, 5)]
 CHOICE_COLUMNS = [f"Choice {number}" for number in range(1, 5)]
-RANKING_COLUMNS = ["GATE Marks", "GATE Score", *SUBJECT_COLUMNS]
+RANKING_COLUMNS = ["GATE Score", "GATE Marks", *SUBJECT_COLUMNS]
 ALLOCATION_EXPORT_COLUMNS = [
     "Rank",
     "Roll Number",
