@@ -104,6 +104,7 @@ function StudentTable({ rows, pending = false }) {
           <tr>
             <th>Roll number</th>
             <th>Student</th>
+            <th className="text-right">Total score</th>
             <th className="text-right">Merit rank</th>
             {!pending && <th>Assigned faculty</th>}
           </tr>
@@ -113,6 +114,7 @@ function StudentTable({ rows, pending = false }) {
             <tr key={`${student["Roll Number"]}-${index}`}>
               <td className="font-medium text-ink">{student["Roll Number"]}</td>
               <td>{student.Name}</td>
+              <td className="text-right">{student["Total Merit Score"]}</td>
               <td className="text-right font-semibold text-ink">{student.Rank}</td>
               {!pending && (
                 <td>
@@ -222,6 +224,7 @@ export default function App() {
   const [facultyActionError, setFacultyActionError] = useState("");
   const [resettingCapacities, setResettingCapacities] = useState(false);
   const [studentFile, setStudentFile] = useState(null);
+  const [selectedSubjects, setSelectedSubjects] = useState(SUBJECTS);
   const [pendingFile, setPendingFile] = useState(null);
   const [phaseOneFile, setPhaseOneFile] = useState(null);
   const [result, setResult] = useState(null);
@@ -244,11 +247,16 @@ export default function App() {
       setError("Choose the student CSV before running allocation.");
       return;
     }
+    if (!selectedSubjects.length) {
+      setError("Select at least one subject mark for merit scoring.");
+      return;
+    }
     setBusy("phase-one");
     setError("");
     try {
       const form = new FormData();
       form.append("file", studentFile);
+      selectedSubjects.forEach((subject) => form.append("selected_subjects", subject));
       const response = await fetch("/api/allocate", { method: "POST", body: form });
       const body = await readApiResponse(response, "Allocation failed.");
       setResult(body);
@@ -266,12 +274,17 @@ export default function App() {
       setError("Choose both the revised pending-student CSV and the phase-one allocation CSV.");
       return;
     }
+    if (!selectedSubjects.length) {
+      setError("Select at least one subject mark for merit scoring.");
+      return;
+    }
     setBusy("phase-two");
     setError("");
     try {
       const form = new FormData();
       form.append("pending_file", pendingFile);
       form.append("phase_one_file", phaseOneFile);
+      selectedSubjects.forEach((subject) => form.append("selected_subjects", subject));
       const response = await fetch("/api/allocate/phase-two", { method: "POST", body: form });
       const body = await readApiResponse(response, "Phase-two allocation failed.");
       setResult(body);
@@ -372,10 +385,35 @@ export default function App() {
                 <div className="info-note">
                   <CircleHelp size={16} />
                   <p>
-                    Merit order is fixed: GATE Score, GATE Marks, Subject 1, Subject 2, Subject 3, then Subject 4.
-                    Each field is a tie-breaker for the fields before it.
+                    Total merit score is GATE Score + GATE Marks + the checked subject marks. Students with equal
+                    totals share a rank; CSV order is used only if equal scores compete for limited capacity.
                   </p>
                 </div>
+                <fieldset className="rounded-xl border border-line p-4">
+                  <legend className="px-1 text-sm font-semibold text-ink">Subject marks to include</legend>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {SUBJECTS.map((subject) => (
+                      <label key={subject} className="flex items-center gap-2 text-sm text-ink">
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 accent-emerald-700"
+                          checked={selectedSubjects.includes(subject)}
+                          disabled={Boolean(busy)}
+                          onChange={() => {
+                            setSelectedSubjects((current) => (
+                              current.includes(subject)
+                                ? current.filter((value) => value !== subject)
+                                : [...current, subject]
+                            ));
+                            setError("");
+                          }}
+                        />
+                        {subject}
+                      </label>
+                    ))}
+                  </div>
+                  <p className="mt-3 text-xs text-muted">Choose the same subjects for a fair comparison across students.</p>
+                </fieldset>
                 <a
                   className="text-sm font-semibold text-brand underline underline-offset-4"
                   href="/example-students.csv"
@@ -426,7 +464,7 @@ export default function App() {
                 />
                 <div className="info-note">
                   <CircleHelp size={16} />
-                  <p>Phase two uses the same merit order and subtracts phase-one assignments from faculty capacity.</p>
+                  <p>Phase two uses the selected subjects and cumulative-score ranking above, and subtracts phase-one assignments from faculty capacity.</p>
                 </div>
                 <button className="button-secondary w-full justify-center" type="submit" disabled={Boolean(busy) || Boolean(facultyError)}>
                   {busy === "phase-two" ? <LoaderCircle className="animate-spin" size={17} /> : <RotateCcw size={16} />}
@@ -559,7 +597,7 @@ export default function App() {
 
         <footer className="mt-8 flex flex-col gap-2 border-t border-line py-5 text-xs text-muted sm:flex-row sm:items-center sm:justify-between">
           <span className="flex items-center gap-1.5"><ShieldCheck size={14} className="text-brand" />Student records are processed in memory and not saved.</span>
-          <span>Merit order: GATE Score → GATE Marks → Subject 1 → Subject 2 → Subject 3 → Subject 4.</span>
+          <span>Merit score: GATE Score + GATE Marks + selected subject marks.</span>
         </footer>
       </main>
     </div>

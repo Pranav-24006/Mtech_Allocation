@@ -25,13 +25,13 @@ REQUIRED_COLUMNS = [
 STUDENT_COLUMNS = ["Email", "Roll Number", "Name", "GATE Score", "GATE Marks"]
 SUBJECT_COLUMNS = [f"Subject {number}" for number in range(1, 5)]
 CHOICE_COLUMNS = [f"Choice {number}" for number in range(1, 5)]
-RANKING_COLUMNS = ["GATE Score", "GATE Marks", *SUBJECT_COLUMNS]
 ALLOCATION_EXPORT_COLUMNS = [
     "Rank",
     "Roll Number",
     "Name",
     "GATE Marks",
     "GATE Score",
+    "Total Merit Score",
     *SUBJECT_COLUMNS,
     "Allocation Round",
     "faculty_id",
@@ -118,16 +118,26 @@ def _allocate(
     students: pd.DataFrame,
     faculty: list[dict[str, Any]],
     prior_allocations: pd.DataFrame | None = None,
+    selected_subjects: list[str] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, list[dict[str, Any]], list[dict[str, Any]]]:
     name_to_id, id_to_name = _faculty_lookup(faculty)
     scored = _validate_students(students)
-    scored["_source_order"] = range(len(scored))
-    scored = scored.sort_values(
-        [*RANKING_COLUMNS, "_source_order"],
-        ascending=[False] * len(RANKING_COLUMNS) + [True],
-        kind="mergesort",
+    if selected_subjects is None:
+        selected_subjects = SUBJECT_COLUMNS
+    unknown_subjects = [subject for subject in selected_subjects if subject not in SUBJECT_COLUMNS]
+    if unknown_subjects:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown subject columns: {', '.join(unknown_subjects)}.",
+        )
+    if not selected_subjects:
+        raise HTTPException(status_code=400, detail="Select at least one subject mark for merit scoring.")
+    selected_subjects = [subject for subject in SUBJECT_COLUMNS if subject in selected_subjects]
+    scored["Total Merit Score"] = (
+        scored["GATE Score"] + scored["GATE Marks"] + scored[selected_subjects].sum(axis=1)
     )
-    scored["Rank"] = range(1, len(scored) + 1)
+    scored = scored.sort_values("Total Merit Score", ascending=False, kind="mergesort")
+    scored["Rank"] = scored["Total Merit Score"].rank(method="min", ascending=False).astype(int)
 
     assigned_by_roll: dict[str, int] = {}
     assignment_round_by_roll: dict[str, int] = {}
@@ -247,7 +257,7 @@ def _allocation_frame(
     assignment_round_by_roll: dict[str, int],
     id_to_name: dict[int, str],
 ) -> pd.DataFrame:
-    result = scored.drop(columns=["_source_order"]).copy()
+    result = scored.copy()
     result["faculty_id"] = result["Roll Number"].map(assigned_by_roll).astype("Int64")
     result["Allocation Round"] = result["Roll Number"].map(assignment_round_by_roll).astype("Int64")
     result["Assigned Faculty"] = result["faculty_id"].map(
@@ -261,6 +271,7 @@ def _allocation_frame(
         "Name",
         "GATE Score",
         "GATE Marks",
+        "Total Merit Score",
         *SUBJECT_COLUMNS,
         *CHOICE_COLUMNS,
         "Allocation Round",
@@ -350,9 +361,10 @@ def allocate_phase_one(
     contents: bytes,
     filename: str,
     faculty: list[dict[str, Any]],
+    selected_subjects: list[str] | None = None,
 ) -> dict[str, Any]:
     students = _validate_students(_read_csv(contents, filename))
-    allocations, pending, status, rounds = _allocate(students, faculty)
+    allocations, pending, status, rounds = _allocate(students, faculty, selected_subjects=selected_subjects)
     return _result_payload(allocations, pending, status, len(students), rounds=rounds)
 
 
@@ -362,10 +374,16 @@ def allocate_phase_two(
     phase_one_contents: bytes,
     phase_one_filename: str,
     faculty: list[dict[str, Any]],
+    selected_subjects: list[str] | None = None,
 ) -> dict[str, Any]:
     pending_students = _validate_students(_read_csv(pending_contents, pending_filename))
     prior_frame = _read_csv(phase_one_contents, phase_one_filename, allow_empty=True)
-    phase_two, pending, status, rounds = _allocate(pending_students, faculty, prior_frame)
+    phase_two, pending, status, rounds = _allocate(
+        pending_students,
+        faculty,
+        prior_frame,
+        selected_subjects,
+    )
     prior_allocated = prior_frame.copy()
     if "faculty_id" not in prior_allocated.columns:
         raise HTTPException(

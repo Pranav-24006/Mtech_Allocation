@@ -6,7 +6,7 @@ A stateless supervisor-allocation app: FastAPI and Pandas process uploaded CSVs 
 
 - Faculty catalogue synchronized with the 41 present faculty listed by the [official NIT Durgapur CSE directory](https://nitdgp.ac.in/department/computer-science-engineering/faculty-1). The directory's official name labels are used without titles.
 - CSV validation and exact faculty-name-to-ID resolution (no fuzzy matching).
-- Students are ranked lexicographically by descending GATE Score, GATE Marks, Subject 1, Subject 2, Subject 3, then Subject 4; upload order breaks exact ties.
+- Students are ranked by a cumulative merit score: GATE Score + GATE Marks + the sum of subject marks selected with the dashboard checkboxes. Equal totals share a rank; CSV order is used only to resolve allocation conflicts when capacity is limited.
 - Four preference rounds run sequentially. Every student's Choice 1 is considered before Choice 2, and only unallocated students continue to later rounds.
 - Per-round allocation results, pending counts, and faculty capacity snapshots, with CSV exports for each round.
 - Final pending-student and available-faculty reports, plus a reset control that restores every faculty capacity to 2.
@@ -53,7 +53,7 @@ Scores and marks must be numeric when present. Blank marks count as zero for ran
 
 For phase two, upload the pending students with their revised choices and the downloaded phase-one **Final Allocation List**. The allocation file includes faculty IDs so capacity can be recovered without saving phase-one state on the server. Students already in that file cannot be allocated again. Merit rank is recalculated from the students in each uploaded CSV.
 
-Use [example-students.csv](./frontend/public/example-students.csv) to test Phase 1. It contains synthetic student data and demonstrates ranking tie-breaks, all four rounds, and a pending student. The same file is available from the dashboard's “Download synthetic example CSV” link.
+Use [example-students.csv](./frontend/public/example-students.csv) to test Phase 1. It contains synthetic student data and demonstrates cumulative scoring, all four rounds, and a pending student. Choose the subject marks to include before running Phase 1; Phase 2 uses the same selection. The same file is available from the dashboard's “Download synthetic example CSV” link.
 
 The **Reset capacities** control sets every faculty member's database `max_capacity` to 2. It affects future allocation runs only; it does not change any already-generated result CSVs. The reset endpoint currently has no admin authentication, like the rest of the app, so restrict access before exposing this dashboard to untrusted users.
 

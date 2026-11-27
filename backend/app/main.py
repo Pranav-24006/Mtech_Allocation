@@ -2,7 +2,7 @@ import os
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -72,6 +72,7 @@ def reset_capacity() -> dict[str, list[dict[str, object]]]:
 @app.post("/api/allocate")
 async def allocate(
     file: Annotated[UploadFile, File()],
+    selected_subjects: Annotated[list[str] | None, Form()] = None,
 ) -> dict[str, object]:
     faculty = _faculty_or_error()
     contents = await file.read()
@@ -79,6 +80,7 @@ async def allocate(
         contents,
         file.filename or "",
         faculty,
+        selected_subjects,
     )
 
 
@@ -86,6 +88,7 @@ async def allocate(
 async def allocate_again(
     pending_file: Annotated[UploadFile, File()],
     phase_one_file: Annotated[UploadFile, File()],
+    selected_subjects: Annotated[list[str] | None, Form()] = None,
 ) -> dict[str, object]:
     faculty = _faculty_or_error()
     pending_contents = await pending_file.read()
@@ -96,4 +99,5 @@ async def allocate_again(
         phase_one_contents,
         phase_one_file.filename or "",
         faculty,
+        selected_subjects,
     )

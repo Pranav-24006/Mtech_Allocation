@@ -102,62 +102,74 @@ class AllocationTests(unittest.TestCase):
         self.assertEqual(unassigned["Faculty ID"], "2")
         self.assertEqual(unassigned["Student ID (Roll Number)"], "")
 
-    def test_ranking_prioritizes_gate_score_then_gate_marks(self):
+    def test_ranking_uses_cumulative_score_not_component_priority(self):
         rows = [
-            student("LOW-MARKS", 1000, 80, ["Faculty A"]),
-            student("HIGH-MARKS", 1, 90, ["Faculty A"]),
-            student("LOW-GATE", 700, 80, ["Faculty A"]),
-            student("HIGH-GATE", 800, 80, ["Faculty A"]),
+            student("HIGH-GATE", 900, 10, ["Faculty A"]),
+            student("HIGH-TOTAL", 800, 100, ["Faculty A"]),
         ]
-        rows[2]["Subject 1"] = 25
+        rows[0]["Subject 1"] = 0
+        rows[1]["Subject 1"] = 0
+        rows[0]["Subject 2"] = 25
+        rows[1]["Subject 1"] = 25
         result = allocate_phase_one(
             csv_bytes(rows),
             "students.csv",
             FACULTY,
+            selected_subjects=["Subject 1"],
         )
 
         all_students = result["allocations"] + result["pending"]
-        rank_by_roll = {row["Roll Number"]: row["Rank"] for row in all_students}
-        self.assertEqual(rank_by_roll["LOW-MARKS"], 1)
-        self.assertEqual(rank_by_roll["HIGH-MARKS"], 4)
-        self.assertLess(rank_by_roll["HIGH-GATE"], rank_by_roll["LOW-GATE"])
+        by_roll = {row["Roll Number"]: row for row in all_students}
+        self.assertEqual(by_roll["HIGH-TOTAL"]["Total Merit Score"], 925)
+        self.assertEqual(by_roll["HIGH-GATE"]["Total Merit Score"], 910)
+        self.assertEqual(by_roll["HIGH-TOTAL"]["Rank"], 1)
+        self.assertEqual(by_roll["HIGH-GATE"]["Rank"], 2)
 
-    def test_subjects_break_ties_in_subject_order(self):
+    def test_subject_checkboxes_control_which_marks_are_summed(self):
         rows = [
-            student("SUBJECT-2", 500, 80, ["Faculty A"]),
-            student("SUBJECT-1", 500, 80, ["Faculty A"]),
-            student("SUBJECT-3", 500, 80, ["Faculty A"]),
-            student("SUBJECT-4", 500, 80, ["Faculty A"]),
+            student("SUBJECT-1", 100, 50, ["Faculty A"]),
+            student("SUBJECT-2", 120, 50, ["Faculty A"]),
         ]
         for row in rows:
-            for subject in ("Subject 1", "Subject 2", "Subject 3", "Subject 4"):
-                row[subject] = 0
-        rows[0]["Subject 2"] = 25
-        rows[1]["Subject 1"] = 1
-        rows[2]["Subject 3"] = 1
-        rows[3]["Subject 4"] = 25
-        result = allocate_phase_one(csv_bytes(rows), "students.csv", FACULTY)
+            row["Subject 1"] = 0
+            row["Subject 2"] = 0
+        rows[0]["Subject 1"] = 25
+        rows[1]["Subject 2"] = 25
+        subject_one_result = allocate_phase_one(
+            csv_bytes(rows),
+            "students.csv",
+            FACULTY,
+            selected_subjects=["Subject 1"],
+        )
+        subject_two_result = allocate_phase_one(
+            csv_bytes(rows),
+            "students.csv",
+            FACULTY,
+            selected_subjects=["Subject 2"],
+        )
 
+        subject_one_rows = subject_one_result["allocations"] + subject_one_result["pending"]
+        subject_two_rows = subject_two_result["allocations"] + subject_two_result["pending"]
         self.assertEqual(
-            [
-                row["Roll Number"]
-                for row in sorted(
-                    result["allocations"] + result["pending"],
-                    key=lambda student_row: student_row["Rank"],
-                )
-            ],
-            ["SUBJECT-1", "SUBJECT-2", "SUBJECT-3", "SUBJECT-4"],
+            {row["Roll Number"]: row["Rank"] for row in subject_one_rows},
+            {"SUBJECT-1": 1, "SUBJECT-2": 2},
         )
         self.assertEqual(
-            [
-                row["Rank"]
-                for row in sorted(
-                    result["allocations"] + result["pending"],
-                    key=lambda student_row: student_row["Rank"],
-                )
-            ],
-            [1, 2, 3, 4],
+            {row["Roll Number"]: row["Rank"] for row in subject_two_rows},
+            {"SUBJECT-1": 2, "SUBJECT-2": 1},
         )
+
+    def test_merit_scoring_requires_valid_subject_selection(self):
+        contents = csv_bytes([student("STUDENT", 800, 80, ["Faculty A"])])
+        for selected_subjects in ([], ["Subject 5"]):
+            with self.subTest(selected_subjects=selected_subjects):
+                with self.assertRaises(HTTPException):
+                    allocate_phase_one(
+                        contents,
+                        "students.csv",
+                        FACULTY,
+                        selected_subjects=selected_subjects,
+                    )
 
     def test_exact_ranking_ties_preserve_csv_order(self):
         rows = [
@@ -171,6 +183,9 @@ class AllocationTests(unittest.TestCase):
         )
 
         self.assertEqual(result["allocations"][0]["Roll Number"], "FIRST")
+        pending = result["pending"][0]
+        self.assertEqual(result["allocations"][0]["Rank"], 1)
+        self.assertEqual(pending["Rank"], 1)
 
     def test_phase_two_subtracts_phase_one_capacity_and_merges_allocations(self):
         phase_one = allocate_phase_one(
